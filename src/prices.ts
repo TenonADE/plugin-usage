@@ -1,9 +1,9 @@
-// 模型的公开价格，来自 models.dev（MIT）。只在用户点“更新价格”时下载，平时用缓存。
+// 模型的公开价格，来自 models.dev（MIT）。只在用户点“更新价格”时下载，平时用快照或缓存。
 import type { Row } from "./store.ts";
 
 const SOURCE = "https://models.dev/api.json";
 /** 只取模型厂商自己的报价，转售商的不可比。 */
-const PROVIDERS = ["anthropic", "openai", "google", "xai", "deepseek", "moonshotai", "zai", "minimax", "alibaba", "mistral"];
+const PROVIDERS = ["anthropic", "openai", "google", "xai", "deepseek", "moonshotai", "xiaomi", "zai", "minimax", "alibaba", "mistral"];
 
 /** 每百万 token 的美元价格。 */
 interface Rate { input: number; output: number; cache_read?: number; cache_write?: number }
@@ -24,7 +24,7 @@ export function pick(data: Record<string, { models?: Record<string, { cost?: Pri
 
 export async function download(): Promise<Prices> {
   const response = await fetch(SOURCE, { signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error("HTTP " + response.status);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const prices = pick(await response.json() as Parameters<typeof pick>[0]);
   if (!Object.keys(prices).length) throw new Error("No prices found");
   return prices;
@@ -32,6 +32,7 @@ export async function download(): Promise<Prices> {
 
 function find(prices: Prices, model: string) {
   const id = model.toLowerCase().replace(/^.*\//, "").replace(/\[.*\]$/, "");
+  if (id === "k3") return prices["kimi-k3"];
   // agy 把思考档位写在模型名后面，Claude 的旧名带日期。
   return prices[id] ?? prices[id.replace(/(-tiered)?-(minimal|low|medium|high|xhigh)$/, "")] ?? prices[id.replace(/-\d{8}$/, "")];
 }

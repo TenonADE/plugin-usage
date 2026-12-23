@@ -12,6 +12,7 @@ import type { UsageRecord } from "@tenonade/protocol";
 import { decodePluginManifest } from "@tenonade/protocol/plugin-manifest";
 import { decodePluginRpc } from "@tenonade/protocol/plugin-rpc";
 import type { Query, Report, ToPage, ToProcess } from "../src/messages.ts";
+import snapshot from "../src/prices.json" with { type: "json" };
 import { pick, pricer } from "../src/prices.ts";
 import { since, summarize } from "../src/report.ts";
 import { Scanner } from "../src/scanner.ts";
@@ -271,6 +272,12 @@ test("价格：缓存、分档、名称后缀，不知道价格时不当作 0", 
   assert.equal(price(row({ model: "unknown", cost: 0.5 })), 0.5);
 });
 
+test("快照：小米官方报价可用，不猜测审核模型和空模型的费用", () => {
+  const price = pricer(snapshot.prices);
+  for (const model of ["mimo-v2.6-pro", "mimo-v2.6-flash"]) assert.ok(price(row({ model }))! > 0);
+  for (const model of ["codex-auto-review", "", null]) assert.equal(price(row({ model })), undefined);
+});
+
 test("汇总：按本地日期分天，没有价格的单独计数，来源可筛选", () => {
   const now = new Date(2026, 11, 20, 12).getTime();
   const query: Query = { range: "7d", origin: "all" };
@@ -289,9 +296,21 @@ test("汇总：按本地日期分天，没有价格的单独计数，来源可�
   assert.deepEqual([summarize({ range: "today", origin: "all" }, [], price, now).buckets.length, summarize({ range: "all", origin: "all" }, [row({ at: now - 200 * 86_400_000 })], price, now).unit], [24, "week"]);
 });
 
-test("页面：打开就扫描并给出汇总，切换范围，不会自己下载价格", async () => {
-  const { home, put } = setup();
-  put(".claude/projects/-work/c1.jsonl", lines({ ...claude("r1", 1, 30), timestamp: new Date().toISOString() }));
+const snapshotAt = Date.parse(snapshot.at);
+const k3 = snapshot.prices["kimi-k3"].input;
+test("页面：从未更新也能离线估算 k3 费用", () => checkPage(undefined, snapshotAt, k3));
+test("页面：下载的价格比快照旧，使用快照", () => checkPage(snapshotAt - 1, snapshotAt, k3));
+test("页面：下载的价格比快照新，使用下载的", () => checkPage(snapshotAt + 1, snapshotAt + 1, 99));
+
+async function checkPage(cachedAt: number | undefined, expectedAt: number, cost: number) {
+  const { home, put, store } = setup();
+  if (cachedAt) {
+    store.set("pricesAt", String(cachedAt));
+    store.set("prices", JSON.stringify({ "kimi-k3": { input: 99, output: 1 } }));
+  }
+  store.close();
+  put(".pi/agent/sessions/x_p1.jsonl", lines({ type: "message", id: "m", timestamp: new Date().toISOString(),
+    message: { model: "k3", usage: { input: 1e6 } } }));
   // 联网会直接失败并写进日志。
   const child = spawn(process.execPath, ["--import", "data:text/javascript,globalThis.fetch=()=>{throw new Error('network')}", resolve("src/main.ts")],
     { cwd: home, env: { PATH: process.env.PATH, HOME: home }, stdio: ["pipe", "pipe", "inherit"] });
@@ -321,8 +340,10 @@ test("页面：打开就扫描并给出汇总，切换范围，不会自己下�
   const reported = (message: ToPage): message is { type: "report"; report: Report } => message.type === "report";
   write({ id: 1, method: "initialize", params: { api: 1, dataDir: home } });
   write({ id: 2, method: "panel.open", params: { streamId: "p", viewId: "usage", context: { locale: "zh" } } });
+  const prices = await until((message): message is Extract<ToPage, { type: "prices" }> => message.type === "prices");
+  assert.equal(prices.at, expectedAt);
   const { report } = await until(reported);
-  assert.deepEqual([report.query.range, report.totals.requests, report.totals.unpriced], ["7d", 1, 1]);
+  assert.deepEqual([report.query.range, report.totals.requests, report.totals.unpriced, report.totals.cost], ["7d", 1, 0, cost]);
   send({ type: "query", query: { range: "all", origin: "tenon" } });
   assert.equal((await until(reported)).report.totals.requests, 0);
   assert.deepEqual(logs, []);
@@ -332,4 +353,4 @@ test("页面：打开就扫描并给出汇总，切换范围，不会自己下�
   const exited = new Promise(done => child.once("exit", done));
   child.stdin.end();
   await exited;
-});
+}

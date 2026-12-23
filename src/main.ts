@@ -2,12 +2,13 @@
 import { createInterface } from "node:readline";
 import type { PluginRpcId, PluginRpcMessage } from "@tenonade/protocol/plugin-rpc";
 import { ORIGINS, RANGES, type Query, type ToPage, type ToProcess } from "./messages.ts";
+import snapshot from "./prices.json" with { type: "json" };
 import { download, pricer, type Prices } from "./prices.ts";
 import { since, summarize } from "./report.ts";
 import { Scanner } from "./scanner.ts";
 import { Store } from "./store.ts";
 
-const write = (message: PluginRpcMessage) => process.stdout.write(JSON.stringify(message) + "\n");
+const write = (message: PluginRpcMessage) => process.stdout.write(`${JSON.stringify(message)}\n`);
 // 只写错误信息，不含对话内容。
 const log = (message: string) => write({ jsonrpc: "2.0", method: "log", params: { level: "warn", message } });
 
@@ -31,19 +32,24 @@ const broadcast = (payload: ToPage) => { for (const streamId of pages.keys()) pu
 // 当前目录就是宿主给的插件数据目录。
 const store = new Store("usage.db");
 const scanner = new Scanner(store, command => call({ method: "host.request", params: { command } }), broadcast);
-let prices = JSON.parse(store.get("prices") ?? "{}") as Prices;
+
+function loadPrices() {
+  const at = Number(store.get("pricesAt"));
+  const snapshotAt = Date.parse(snapshot.at);
+  const cached = at > snapshotAt && store.get("prices");
+  if (cached) return { at, prices: JSON.parse(cached) as Prices };
+  return { at: snapshotAt, prices: snapshot.prices };
+}
+let pricing = loadPrices();
 let updating = false;
 
-const priceStatus = (failed = false): ToPage => {
-  const at = store.get("pricesAt");
-  return { type: "prices", updating, ...(at && { at: Number(at) }), ...(failed && { failed: true as const }) };
-};
+const priceStatus = (failed = false): ToPage => ({ type: "prices", updating, at: pricing.at, ...(failed && { failed: true as const }) });
 
 function report(streamId: string) {
   const query = pages.get(streamId);
   if (!query) return;
   const now = Date.now();
-  push(streamId, { type: "report", report: summarize(query, store.rows(since(query, now)), pricer(prices), now) });
+  push(streamId, { type: "report", report: summarize(query, store.rows(since(query, now)), pricer(pricing.prices), now) });
 }
 const reportAll = () => { for (const streamId of pages.keys()) report(streamId); };
 
@@ -62,9 +68,12 @@ async function updatePrices() {
   broadcast(priceStatus());
   let failed = false;
   try {
-    prices = await download();
-    store.set("prices", JSON.stringify(prices));
-    store.set("pricesAt", String(Date.now()));
+    const prices = await download();
+    store.transaction(() => {
+      store.set("prices", JSON.stringify(prices));
+      store.set("pricesAt", String(Date.now()));
+    });
+    pricing = loadPrices();
   } catch (error) {
     failed = true;
     log((error as Error).message);

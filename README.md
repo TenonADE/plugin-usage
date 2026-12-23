@@ -25,7 +25,7 @@ Tenon 的“用量”插件。在桌面端左侧图标栏打开整页，汇总�
 
 ## 费用
 
-- 默认不联网。点“更新价格”时从 [models.dev](https://models.dev) 下载一次公开价格并缓存，不上传任何内容。
+- 插件自带 [models.dev](https://models.dev/api.json) 的价格快照（MIT，见 [NOTICE](NOTICE)）。只有点“更新价格”时才联网下载并缓存，不上传任何内容。下载的价格比快照新时优先使用，页面显示所用价格的日期。
 - 只采用模型厂商自己的报价，按输入、缓存命中、写入缓存和输出分别计算，包含长上下文的分档价。
 - Pi 和 Grok 自己给出费用时用它们的数字。
 - 找不到价格时显示“没有价格”，不计入合计。只有一部分请求有价格时，注明有多少次没有计入，趋势图里每一段也一样。
@@ -52,6 +52,8 @@ Tenon 的“用量”插件。在桌面端左侧图标栏打开整页，汇总�
 pnpm install
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 ```
+
+运行 `pnpm prices:snapshot` 从 models.dev 重新生成 `src/prices.json`，包含快照时间和 `src/prices.ts` 的 `pick()` 筛选结果。
 
 构建结果在 `package/`，随 daemon 发行。端到端测试使用同级已构建的 desktop，以及用 `pnpm build:bundled` 构建的 daemon。它在临时目录里运行，记录都是自编的，截图写到 `/tmp/tn-w2-usage-plugins/`：
 
