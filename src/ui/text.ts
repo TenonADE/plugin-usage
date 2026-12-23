@@ -1,0 +1,53 @@
+// 界面文字。
+import type { Origin, Range } from "../messages.ts";
+
+const zh = {
+  requestCount: " 次请求", scanning: "正在读取本机记录", scanningTenon: "正在读取 Tenon 的记录", cancel: "取消", refresh: "重新扫描", updated: "更新于 ",
+  cancelled: "扫描没有完成，数字可能偏少。", failedFiles: "个文件没能读取", tokens: "Token", cost: "费用", metric: "趋势图显示",
+  total: "全部 token", requests: "请求", input: "输入", cacheRead: "缓存命中", cacheWrite: "写入缓存", output: "输出", hitRate: "命中率 ",
+  estimate: "估算费用", noPrice: "没有价格", partial: "次请求没有价格，未计入",
+  costNote: "费用按模型的公开价格估算。助手自己给出费用时用它的数字。使用订阅时并不会按这个金额付费。",
+  priceNone: "还没有价格数据。", priceAt: "价格更新于 ", priceUpdate: "更新价格", priceUpdating: "正在更新…", priceFailed: "更新失败，请检查网络后再试。",
+  priceSource: "点击后从 models.dev 下载公开价格，不会上传任何内容。",
+  trendHour: "每小时", trendDay: "每天", trendWeek: "每周", harness: "助手", model: "模型", project: "项目", unknownModel: "未知模型", noProject: "没有项目",
+  rest: "其余 ", restItems: " 项没有列出", empty: "这段时间没有用量", emptyFirst: "还没有用量记录", range: "时间范围", origin: "来源", weekOf: " 起的一周",
+  sources: "“在 Tenon 里”指用 Tenon 打开过的会话，其余来自各个助手自己的本机记录。同一次请求只算一次。",
+  disconnected: "连接已断开",
+};
+const en: Record<keyof typeof zh, string> = {
+  requestCount: " requests", scanning: "Reading records on this computer", scanningTenon: "Reading Tenon's records", cancel: "Cancel", refresh: "Scan again", updated: "Updated ",
+  cancelled: "The scan didn't finish, so numbers may be low.", failedFiles: "files couldn't be read", tokens: "Tokens", cost: "Cost", metric: "Chart shows",
+  total: "Total tokens", requests: "Requests", input: "Input", cacheRead: "Cache read", cacheWrite: "Cache write", output: "Output", hitRate: "Hit rate ",
+  estimate: "Estimated cost", noPrice: "No price", partial: "requests have no price and aren't included",
+  costNote: "Cost is estimated from public model prices, or taken from the assistant when it reports one. With a subscription, this isn't what you pay.",
+  priceNone: "No price data yet.", priceAt: "Prices updated ", priceUpdate: "Update prices", priceUpdating: "Updating…", priceFailed: "Couldn't update. Check your connection and try again.",
+  priceSource: "Downloads public prices from models.dev when clicked. Nothing is uploaded.",
+  trendHour: "Hourly", trendDay: "Daily", trendWeek: "Weekly", harness: "Assistant", model: "Model", project: "Project", unknownModel: "Unknown model", noProject: "No project",
+  rest: "", restItems: " more not listed", empty: "No usage in this period", emptyFirst: "No usage recorded yet", range: "Time range", origin: "Source", weekOf: " week",
+  sources: "“In Tenon” means sessions opened with Tenon. The rest comes from each assistant's own records on this computer. Each request is counted once.",
+  disconnected: "Disconnected",
+};
+const ranges: Record<"zh" | "en", Record<Range, string>> = {
+  zh: { today: "今天", "7d": "7 天", "30d": "30 天", all: "全部" },
+  en: { today: "Today", "7d": "7 days", "30d": "30 days", all: "All" },
+};
+const origins: Record<"zh" | "en", Record<Origin, string>> = {
+  zh: { all: "全部来源", tenon: "在 Tenon 里", outside: "Tenon 之外" },
+  en: { all: "All sources", tenon: "In Tenon", outside: "Outside Tenon" },
+};
+const names: Record<string, string> = { claude: "Claude", codex: "Codex", pi: "Pi", agy: "agy", grok: "Grok" };
+
+const locale = () => window.tenonPanel.environment.locale;
+const language = () => locale() === "zh" ? "zh-CN" : "en-US";
+export const t = (key: keyof typeof zh) => (locale() === "zh" ? zh : en)[key];
+export const rangeName = (range: Range) => ranges[locale()][range];
+export const originName = (origin: Origin) => origins[locale()][origin];
+export const harnessName = (harness: string) => names[harness] ?? harness;
+
+export const count = (value: number) => value.toLocaleString(language());
+/** 中文用万和亿，英文用 K、M、B。 */
+export const compact = (value: number) => value.toLocaleString(language(), { notation: "compact", maximumFractionDigits: 1 });
+export const money = (value: number) => value > 0 && value < 0.01 ? "<$0.01"
+  : "$" + value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const percent = (value: number) => value.toLocaleString(language(), { style: "percent", maximumFractionDigits: 0 });
+export const date = (at: number, options: Intl.DateTimeFormatOptions) => new Date(at).toLocaleString(language(), { hour12: false, ...options });

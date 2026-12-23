@@ -1,0 +1,264 @@
+// 记录都是自己编的，结构与真实记录一致。
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { after, test } from "node:test";
+import { zstdCompressSync } from "node:zlib";
+import type { UsageRecord } from "@tenonade/protocol";
+import { decodePluginManifest } from "@tenonade/protocol/plugin-manifest";
+import { decodePluginRpc } from "@tenonade/protocol/plugin-rpc";
+import type { Query, Report, ToPage, ToProcess } from "../src/messages.ts";
+import { pick, pricer } from "../src/prices.ts";
+import { since, summarize } from "../src/report.ts";
+import { Scanner } from "../src/scanner.ts";
+import { Store, type Row } from "../src/store.ts";
+
+process.env.TZ = "Asia/Kolkata";
+const DIRECTORIES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "ANTIGRAVITY_HOME", "GROK_HOME"];
+const homes: string[] = [];
+const children: ChildProcess[] = [];
+after(() => {
+  children.forEach(child => child.kill());
+  homes.forEach(home => rmSync(home, { recursive: true, force: true }));
+});
+
+/** 每条用例用自己的主目录，不会读到本机真实记录。 */
+function setup() {
+  const home = mkdtempSync(join(tmpdir(), "tn-usage-"));
+  homes.push(home);
+  process.env.HOME = home;
+  for (const name of DIRECTORIES) delete process.env[name];
+  const put = (path: string, content: string | Buffer) => {
+    const file = join(home, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+    return file;
+  };
+  return { home, put, store: new Store(join(home, "usage.db")) };
+}
+
+const lines = (...rows: unknown[]) => rows.map(row => typeof row === "string" ? row : JSON.stringify(row)).join("\n") + "\n";
+const at = (second: number) => new Date(Date.UTC(2026, 11, 20, 8, 0, second)).toISOString();
+const stamp = (second: number) => Date.parse(at(second));
+const scan = async (store: Store, records: UsageRecord[] = []) => {
+  const scanner = new Scanner(store, async () => ({ type: "UsageRequestPage", requests: records }), () => {});
+  await scanner.run();
+  return scanner.status;
+};
+const rows = (store: Store) => [...store.rows(0)].map(row => ({ ...row })).sort((a, b) => a.at - b.at);
+const brief = (store: Store) => rows(store).map(({ harness, session, model, project, input, cacheRead, cacheWrite, output, calls, cost, tenon }) =>
+  [harness, session, model, project, input, cacheRead, cacheWrite, output, calls, cost, tenon]);
+
+const claude = (id: string, second: number, output: number, session = "c1") => ({
+  type: "assistant", requestId: id, sessionId: session, cwd: "/work", timestamp: at(second),
+  message: { id: "m" + id, model: "claude-demo", usage: { input_tokens: 2, cache_read_input_tokens: 10, cache_creation_input_tokens: 5, cache_creation: { ephemeral_1h_input_tokens: 4 }, output_tokens: output } },
+});
+const record = (harness: string, nativeSessionId: string, second: number, extra: Partial<UsageRecord> = {}): UsageRecord => ({
+  sessionId: "s", runtimeId: `d:${harness}:default`, runId: "run", projectId: "p", nativeSessionId, projectPath: "/tenon-project",
+  request: { at: stamp(second), model: "claude-demo", inputTokens: 1, outputTokens: 1 }, ...extra,
+} as UsageRecord);
+
+test("清单按需启动，只贡献页面和用量查询，不注入内容", () => {
+  const manifest = decodePluginManifest(JSON.parse(readFileSync("tenon-plugin.json", "utf8")));
+  assert.equal(manifest.activation, "onDemand");
+  assert.deepEqual(Object.keys(manifest.contributes), ["usageHistory", "pages"]);
+});
+
+test("Claude：一次回复分几行写只算一次，续接时抄来的请求不重复计", async () => {
+  const { put, store } = setup();
+  put(".claude/projects/-work/c1.jsonl", lines(claude("r1", 1, 1), claude("r1", 2, 30), "坏行 \"usage\"",
+    { type: "assistant", timestamp: at(3), message: { id: "x", model: "<synthetic>", usage: { input_tokens: 0 } } }));
+  put(".claude/projects/-work/c2.jsonl", lines(claude("r1", 1, 30, "c2"), claude("r2", 5, 7, "c2")));
+  put(".claude/projects/-work/c1/subagents/model-calls/calls.jsonl.record", lines(
+    { type: "attachment", sessionId: "c1", timestamp: at(8), attachment: { type: "model_call", sent: { model: "claude-small" } } },
+    { type: "attachment", sessionId: "c1", timestamp: at(9), attachment: { type: "model_call", came: { requestId: "r3", usage: { input_tokens: 9, output_tokens: 1 } } } }));
+  assert.equal((await scan(store)).failed, 0);
+  assert.deepEqual(rows(store).map(({ model, input, cacheRead, cacheWrite, cacheWriteLong, output }) => [model, input, cacheRead, cacheWrite, cacheWriteLong, output]),
+    [["claude-demo", 2, 10, 5, 4, 30], ["claude-demo", 2, 10, 5, 4, 7], ["claude-small", 9, 0, 0, 0, 1]]);
+});
+
+test("Codex：新旧两种用量记录和压缩文件都能读，分叉和子 agent 抄来的不重复计", async () => {
+  const { put, store } = setup();
+  const usage = (input: number, cached: number) => ({ input_tokens: input, cached_input_tokens: cached, output_tokens: 7 });
+  const meta = (id: string, extra: object = {}) => ({ type: "session_meta", ordinal: 0, timestamp: at(0), payload: { id, session_id: id, cwd: "/work", ...extra } });
+  const context = { type: "turn_context", ordinal: 1, timestamp: at(0), payload: { model: "gpt-demo" } };
+  const count = (second: number, total: number) => ({ type: "event_msg", timestamp: at(second), payload: { type: "token_count", info: { total_token_usage: { total_tokens: total }, last_token_usage: usage(100, 60) } } });
+  const response = (ordinal: number, second: number, id: string) => ({ type: "token_usage_record", ordinal, timestamp: at(second), payload: { response_id: id, model: "gpt-demo", usage: usage(50, 20) } });
+  // 旧版只有累计数，更新额度时会重复上一次。
+  put(".codex/archived_sessions/rollout-old.jsonl.zst", zstdCompressSync(lines(meta("old"), context, count(1, 107), count(2, 107), count(3, 214))));
+  // 新版两种都写，只取按次的。
+  put(".codex/sessions/2026/new.jsonl", lines(meta("new"), context, response(2, 11, "a"), count(11, 57), response(3, 12, "b"), count(12, 114)));
+  put(".codex/sessions/2026/fork.jsonl", lines(meta("fork"), response(1, 11, "a"), response(2, 13, "c")));
+  put(".codex/sessions/2026/child.jsonl", lines(meta("child", { session_id: "new", parent_thread_id: "new", subagent_history_start_ordinal: 5 }), response(2, 9, "copied"), response(6, 14, "d")));
+  await scan(store, [record("codex", "new", 11)]);
+  assert.deepEqual(brief(store).map(([, session, model, project, input, cacheRead, , output, , , tenon]) => [session, model, project, input, cacheRead, output, tenon]), [
+    ["old", "gpt-demo", "/work", 40, 60, 7, 0], ["old", "gpt-demo", "/work", 40, 60, 7, 0],
+    // 同一次请求在分叉里也有，记在先读到的那个会话上。
+    ...rows(store).slice(2, 3).map(({ session, project, tenon }) => [session, "gpt-demo", project, 30, 20, 7, tenon]),
+    ["new", "gpt-demo", "/tenon-project", 30, 20, 7, 1], ["fork", "gpt-demo", "/work", 30, 20, 7, 0],
+    // 子 agent 跟着主会话算在 Tenon 里。
+    ["child", "gpt-demo", "/tenon-project", 30, 20, 7, 1],
+  ]);
+});
+
+test("Pi：费用是 0 表示没有配置价格，不当作免费", async () => {
+  const { put, store } = setup();
+  const message = (id: string, second: number, total: number) => ({ type: "message", id, timestamp: at(second),
+    message: { role: "assistant", model: "pi-demo", usage: { input: 5, output: 6, cacheRead: 7, cacheWrite: 1, cost: { total } } } });
+  const file = lines({ type: "session", id: "p1", cwd: "/work" }, message("a", 1, 0), message("b", 2, 0.25));
+  put(".pi/agent/sessions/--work--/x_p1.jsonl", file);
+  put(".pi/agent/sessions/--work--/y_p2.jsonl", file.replace("\"p1\"", "\"p2\""));
+  await scan(store);
+  assert.deepEqual(rows(store).map(({ harness, input, cacheRead, cacheWrite, output, cost, project }) => [harness, input, cacheRead, cacheWrite, output, cost, project]),
+    [["pi", 5, 7, 1, 6, null, "/work"], ["pi", 5, 7, 1, 6, 0.25, "/work"]]);
+});
+
+test("agy：项目从会话列表取，不在它的目录里留下文件，没有 token 的步骤不计", async () => {
+  const { home, put, store } = setup();
+  const base = ".gemini/antigravity-cli/";
+  const step = { step_index: 1, type: "PLANNER_RESPONSE", created_at: at(1), model: "gemini-demo-high", input_tokens: 20, cache_read_tokens: 3, output_tokens: 4 };
+  put(base + "brain/g1/.system_generated/logs/transcript.jsonl", lines(step, { step_index: 2, type: "PLANNER_RESPONSE", created_at: at(2) }));
+  put(base + "brain/g2/.system_generated/logs/transcript.jsonl", lines(step));
+  const db = new DatabaseSync(join(home, base, "conversation_summaries.db"));
+  db.exec("CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT, parent_conversation_id TEXT)");
+  for (const id of ["g1", "g2"]) db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, NULL)").run(id, JSON.stringify(["file:///work"]));
+  db.close();
+  await scan(store);
+  assert.deepEqual(rows(store).map(({ model, project, input, cacheRead, output }) => [model, project, input, cacheRead, output]), [["gemini-demo-high", "/work", 20, 3, 4]]);
+  assert.deepEqual(readdirSync(join(home, base)).sort(), ["brain", "conversation_summaries.db"]);
+});
+
+test("Grok：按轮次合计，用它自己给的费用", async () => {
+  const { put, store } = setup();
+  const usage = { modelCalls: 3, inputTokens: 100, cachedReadTokens: 80, outputTokens: 9, totalTokens: 109, costUsdTicks: 5e9 };
+  put(".grok/sessions/%2Fwork/x1/usage.json", JSON.stringify({ sessionId: "x1", turns: [{ endedAt: at(1), modelUsage: { "grok-demo": usage } }] }));
+  put(".grok/sessions/%2Fwork/x1/summary.json", JSON.stringify({ info: { cwd: "/work" } }));
+  await scan(store);
+  assert.deepEqual(brief(store), [["grok", "x1", "grok-demo", "/work", 20, 80, 0, 9, 3, 0.5, 0]]);
+});
+
+test("Tenon 的记录：本机有原始记录时不再计，没有时才用", async () => {
+  const { put, store } = setup();
+  put(".claude/projects/-work/c1.jsonl", lines(claude("r1", 1, 30)));
+  const records = [record("claude", "c1", 1), record("claude", "far", 5), { ...record("claude", "none", 6), nativeSessionId: undefined }] as UsageRecord[];
+  await scan(store, records);
+  const expected = [["claude", "c1", "claude-demo", "/tenon-project", 2, 10, 5, 30, 1, null, 1], ["claude", "far", "claude-demo", "/tenon-project", 1, 0, 0, 1, 1, null, 1]];
+  assert.deepEqual(brief(store), expected);
+  await scan(store, records);
+  assert.deepEqual(brief(store), expected);
+});
+
+test("只重读变过的文件，原文件清理后结果还在", async () => {
+  const { put, store } = setup();
+  const first = put(".claude/projects/-work/c1.jsonl", lines(claude("r1", 1, 30)));
+  put(".claude/projects/-work/c2.jsonl", lines(claude("r2", 2, 7, "c2")));
+  assert.equal((await scan(store)).total, 2);
+  assert.equal((await scan(store)).total, 0);
+  appendFileSync(first, lines(claude("r3", 3, 1)));
+  assert.equal((await scan(store)).total, 1);
+  rmSync(first);
+  await scan(store);
+  assert.equal(rows(store).length, 3);
+});
+
+test("取消后已读完的有效，下次接着读", async () => {
+  const { put, store } = setup();
+  for (let index = 0; index < 5; index++) put(`.claude/projects/-work/c${index}.jsonl`, lines(claude("r" + index, index, 1, "c" + index)));
+  const save = store.saveFile.bind(store);
+  const scanner = new Scanner(store, async () => ({ type: "UsageRequestPage", requests: [] }), () => {});
+  store.saveFile = (...args) => { save(...args); scanner.cancel(); };
+  await scanner.run();
+  assert.deepEqual([rows(store).length, scanner.status.running, scanner.status.at], [1, false, undefined]);
+  store.saveFile = save;
+  await scanner.run();
+  assert.deepEqual([rows(store).length, scanner.status.total], [5, 4]);
+});
+
+const row = (fields: Partial<Row> = {}): Row => ({
+  harness: "claude", session: "s", root: null, at: stamp(0), model: "claude-demo", project: "/work",
+  input: 1e6, cacheRead: 0, cacheWrite: 0, cacheWriteLong: 0, output: 0, calls: 1, cost: null, tenon: 0, ...fields,
+});
+
+test("价格：缓存、分档、名称后缀，不知道价格时不当作 0", () => {
+  const prices = pick({
+    anthropic: { models: { "claude-demo": { cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 } }, "claude-bare": {} } },
+    google: { models: { "gemini-demo": { cost: { input: 1, output: 2, tiers: [{ tier: { type: "context", size: 200_000 }, input: 4, output: 8 }] } } } },
+    reseller: { models: { "only-resold": { cost: { input: 9, output: 9 } } } },
+  });
+  const price = pricer(prices);
+  assert.equal(price(row({ output: 1e6 })), 18);
+  assert.equal(price(row({ input: 0, cacheRead: 1e6, cacheWrite: 2e6, cacheWriteLong: 1e6 })), 0.3 + 3.75 + 6);
+  assert.equal(price(row({ model: "claude-demo-20261201[1m]" })), 3);
+  assert.equal(price(row({ model: "google/gemini-demo-high", input: 1e5 })), 0.1);
+  assert.equal(price(row({ model: "gemini-demo" })), 4);
+  // 几次请求的合计不能当成一次长请求。
+  assert.equal(price(row({ model: "gemini-demo", calls: 9 })), 1);
+  for (const model of ["only-resold", "claude-bare", "unknown", null]) assert.equal(price(row({ model })), undefined);
+  assert.equal(price(row({ model: "unknown", cost: 0.5 })), 0.5);
+});
+
+test("汇总：按本地日期分天，没有价格的单独计数，来源可筛选", () => {
+  const now = new Date(2026, 11, 20, 12).getTime();
+  const query: Query = { range: "7d", origin: "all" };
+  const late = new Date(2026, 11, 19, 23, 59).getTime(), early = new Date(2026, 11, 20, 0, 1).getTime();
+  const all = [row({ at: late, tenon: 1 }), row({ at: early, model: "x", project: null, harness: "grok", calls: 3 })];
+  const price = ({ model }: Row) => model === "x" ? undefined : 2;
+  assert.equal(since(query, now), new Date(2026, 11, 14).getTime());
+  const report = summarize(query, all, price, now);
+  assert.deepEqual([report.unit, report.buckets.length], ["day", 7]);
+  assert.deepEqual(report.buckets.slice(-2).map(({ harnesses }) => harnesses), [{ claude: { tokens: 1e6, cost: 2 } }, { grok: { tokens: 1e6, cost: 0 } }]);
+  assert.deepEqual([report.totals.requests, report.totals.cost, report.totals.unpriced], [4, 2, 3]);
+  assert.deepEqual(report.groups.project.rows.map(({ key }) => key).sort(), ["", "/work"]);
+  assert.equal(summarize({ range: "7d", origin: "tenon" }, all, price, now).totals.requests, 1);
+  assert.equal(summarize({ range: "7d", origin: "outside" }, all, price, now).totals.requests, 3);
+  assert.deepEqual([summarize({ range: "today", origin: "all" }, [], price, now).buckets.length, summarize({ range: "all", origin: "all" }, [row({ at: now - 200 * 86_400_000 })], price, now).unit], [24, "week"]);
+});
+
+test("页面：打开就扫描并给出汇总，切换范围，不会自己下载价格", async () => {
+  const { home, put } = setup();
+  put(".claude/projects/-work/c1.jsonl", lines({ ...claude("r1", 1, 30), timestamp: new Date().toISOString() }));
+  // 联网会直接失败并写进日志。
+  const child = spawn(process.execPath, ["--import", "data:text/javascript,globalThis.fetch=()=>{throw new Error('network')}", resolve("src/main.ts")],
+    { cwd: home, env: { PATH: process.env.PATH, HOME: home }, stdio: ["pipe", "pipe", "inherit"] });
+  children.push(child);
+  const write = (frame: object) => child.stdin.write(JSON.stringify(decodePluginRpc({ jsonrpc: "2.0", ...frame })) + "\n");
+  const received: ToPage[] = [];
+  const logs: string[] = [];
+  let wake = () => {};
+  createInterface({ input: child.stdout }).on("line", line => {
+    const message = decodePluginRpc(JSON.parse(line));
+    if (!("method" in message)) return;
+    if (message.method === "log") logs.push(message.params.message);
+    if (message.method === "host.panelMessage") {
+      received.push(message.params.payload as object as ToPage);
+      write({ id: message.id, result: null });
+    } else if (message.method === "host.request") write({ id: message.id, result: { type: "UsageRequestPage", requests: [] } });
+    wake();
+  });
+  const until = async <T extends ToPage>(match: (message: ToPage) => message is T) => {
+    for (;;) {
+      const found = received.find(match);
+      if (found) return received.splice(0, received.indexOf(found) + 1).at(-1) as T;
+      await new Promise<void>(done => { wake = done; });
+    }
+  };
+  const send = (payload: ToProcess) => write({ method: "panel.message", params: { streamId: "p", payload } });
+  const reported = (message: ToPage): message is { type: "report"; report: Report } => message.type === "report";
+  write({ id: 1, method: "initialize", params: { api: 1, dataDir: home } });
+  write({ id: 2, method: "panel.open", params: { streamId: "p", viewId: "usage", context: { locale: "zh" } } });
+  const { report } = await until(reported);
+  assert.deepEqual([report.query.range, report.totals.requests, report.totals.unpriced], ["7d", 1, 1]);
+  send({ type: "query", query: { range: "all", origin: "tenon" } });
+  assert.equal((await until(reported)).report.totals.requests, 0);
+  assert.deepEqual(logs, []);
+  send({ type: "updatePrices" });
+  await until((message): message is Extract<ToPage, { type: "prices" }> => message.type === "prices" && !!message.failed);
+  assert.deepEqual(logs, ["network"]);
+  const exited = new Promise(done => child.once("exit", done));
+  child.stdin.end();
+  await exited;
+});
