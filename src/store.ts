@@ -144,7 +144,7 @@ export class Store {
       LEFT JOIN tenon main ON main.harness = r.harness AND main.session = r.root
       WHERE r.at >= ? AND NOT (r.tenon AND (
         EXISTS (SELECT 1 FROM native n WHERE n.harness = r.harness AND n.session = r.session AND n.until >= r.at - ${LAG_MS})
-        OR EXISTS (SELECT 1 FROM requests n WHERE NOT n.tenon AND n.harness = r.harness AND n.input = r.input
+        OR EXISTS (SELECT 1 FROM requests n WHERE NOT n.tenon AND n.harness = r.harness AND r.session IN (n.session, n.root) AND n.input = r.input
           AND n.cacheRead = r.cacheRead AND n.cacheWrite = r.cacheWrite AND n.at BETWEEN r.at - ${MATCH_MS} AND r.at + ${MATCH_MS})
       ))
     `).iterate(since) as Iterable<unknown> as Iterable<Row>;

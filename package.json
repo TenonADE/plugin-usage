@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-timeout=30000 test/*.test.ts",
     "build": "node build.mjs",
-    "e2e": "pnpm build && cd ../../desktop && playwright test -c ../plugins/usage/test/e2e"
+    "e2e": "pnpm build && cd ../../desktop && pnpm exec playwright test -c ../plugins/usage/test/e2e"
   },
   "devDependencies": {
     "@tenonade/protocol": "link:../../protocol/ts",

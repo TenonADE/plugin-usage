@@ -181,6 +181,13 @@ test("Tenon 的记录：早于本机已读到的时间却对不上时不计，�
   assert.deepEqual(rows(store).map(({ at }) => at), [stamp(1), stamp(30), stamp(50)]);
 });
 
+test("Tenon 的记录：别的会话里 token 数相同的请求不算同一次", async () => {
+  const { put, store } = setup();
+  put(".claude/projects/-work/c1.jsonl", lines(claude("r1", 1, 30)));
+  await scan(store, [record("claude", "remote", 2, { request: { at: stamp(2), inputTokens: 2, cacheReadTokens: 10, cacheWriteTokens: 5 } })]);
+  assert.equal(rows(store).length, 2);
+});
+
 test("只重读变过的文件，原文件清理后结果还在", async () => {
   const { put, store } = setup();
   const first = put(".claude/projects/-work/c1.jsonl", lines(claude("r1", 1, 30)));
