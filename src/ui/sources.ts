@@ -15,6 +15,7 @@ interface Source {
 /** 每台电脑独立提交完整的一批结果。channel 隔离重连，id 隔离切换范围和刷新。 */
 export class Sources {
   list: Source[] = [];
+  switching = false;
   private next = 0;
   private send: (message: ToProcess, channel: number) => Promise<void>;
   private changed: () => void;
@@ -42,7 +43,7 @@ export class Sources {
     if (channel === undefined) return;
     const id = ++this.next;
     Object.assign(source, { id, pending: [], failed: false });
-    if (!refresh) delete source.rows;
+    if (!refresh) this.switching = true;
     void this.send({ type: "query", id, since, refresh }, channel)
       .catch(() => this.receive({ type: "error", id }, channel));
   }
@@ -66,6 +67,12 @@ export class Sources {
       } catch {
         if (pending !== source.pending) return;
       }
+    }
+    // 切换范围期间仍保留各电脑的旧记录，取消勾选可以单独移除。
+    // 第一台完整返回时一起撤下旧范围，后续只并入同一范围的结果。
+    if (this.switching && message.type === "done") {
+      for (const item of this.list) delete item.rows;
+      this.switching = false;
     }
     source.failed = message.type !== "done";
     source.rows = source.failed ? undefined : source.pending;

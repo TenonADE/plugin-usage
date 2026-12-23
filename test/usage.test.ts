@@ -418,3 +418,26 @@ test("跨机同一模型，按每次请求的上下文分档并保留助手自�
   assert.equal(report.totals.cost, 1.4);
   assert.equal(report.groups.host.rows.find(r => r.key === "B")?.cost, 1.25);
 });
+
+test("切换范围时保留旧数据，断线立即移除，首台完成后不混入其他电脑的旧范围", async () => {
+  const sources = new Sources(async () => {}, () => {});
+  const hosts = ["A", "B", "C"].map((id, i) => ({ id, name: id, icon: "", channel: i + 1, status: "ready" as const }));
+  sources.sync(hosts, 0);
+  const data = [...batches([row()])][0]!;
+  for (const { channel } of hosts) {
+    await sources.receive({ type: "batch", id: channel, data }, channel);
+    await sources.receive({ type: "done", id: channel }, channel);
+  }
+  for (const source of sources.list) sources.query(source, 10, false);
+  assert.equal(sources.switching, true);
+  assert.equal(sources.snapshots().size, 3);
+  sources.sync([...hosts.slice(0, 2), { ...hosts[2]!, status: "offline", channel: undefined }], 10);
+  await sources.receive({ type: "done", id: 6 }, 3);
+  await sources.receive({ type: "batch", id: 4, data }, 1);
+  assert.deepEqual([...sources.snapshots().keys()], ["A", "B"]);
+  await sources.receive({ type: "done", id: 5 }, 2);
+  assert.equal(sources.switching, false);
+  assert.deepEqual([...sources.snapshots()], [["B", []]]);
+  await sources.receive({ type: "done", id: 4 }, 1);
+  assert.equal(sources.snapshots().get("A")?.length, 1);
+});

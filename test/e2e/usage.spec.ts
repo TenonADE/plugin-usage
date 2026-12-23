@@ -91,6 +91,8 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     await page.setViewportSize({ width: 720, height: 800 });
     expect(await overflow(page)).toBe(0);
     await shot(page, "usage-narrow-en");
+    await web(page).getByRole("button", { name: "Computer", exact: true }).click();
+    await expect(web(page).getByRole("table").getByRole("img", { name: "This computer" })).toHaveAttribute("title", "This computer");
   });
 });
 

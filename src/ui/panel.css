@@ -29,6 +29,8 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .choices button { height: 24px; padding: 0 10px; border-radius: var(--tn-radius-sm); color: var(--tn-text-secondary); font-size: 12px; white-space: nowrap; }
 .choices button[aria-pressed="true"] { background: var(--tn-surface-app); color: var(--tn-text-primary); box-shadow: 0 0 0 0.5px var(--tn-border-default); }
 
+.reading { margin-top: 12px; color: var(--tn-accent-default); font-size: 12px; }
+.content[aria-busy="true"] { opacity: 0.65; }
 .progress { display: flex; align-items: center; gap: 12px; margin-top: 16px; color: var(--tn-text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 progress { flex: 1; min-width: 40px; height: 4px; appearance: none; border: 0; border-radius: 2px; background: var(--tn-surface-hover); overflow: hidden; }
 progress::-webkit-progress-bar { background: var(--tn-surface-selected); }
@@ -78,6 +80,10 @@ th, td { height: 34px; padding: 0 0 0 16px; border-bottom: 1px solid var(--tn-bo
 thead th { color: var(--tn-text-tertiary); font-size: 12px; }
 th:first-child { position: sticky; left: 0; width: 100%; max-width: 0; min-width: 130px; padding-left: 0; background: var(--tn-surface-app); text-align: left; }
 .group-name { display: flex; align-items: center; gap: 8px; overflow: hidden; color: var(--tn-text-primary); text-overflow: ellipsis; }
+.computer { min-width: 0; gap: 4px; }
+.computer img { flex: none; }
+.computer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress .computer { max-width: 50%; }
 .project { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .path { min-width: 0; overflow: hidden; color: var(--tn-text-tertiary); font-size: 12px; text-overflow: ellipsis; }
 .muted { color: var(--tn-text-tertiary); }

@@ -22,6 +22,7 @@ const sources = new Sources(send, calculate);
 let view: Saved = { range: "7d", origin: "all", metric: "tokens", dimension: "harness" };
 let report: Report | undefined;
 let now = Date.now();
+let displayedAt = now;
 const start = () => Math.max(0, since(view, now) - MATCH_MS);
 let prices: Prices | undefined;
 
@@ -49,18 +50,22 @@ function change(next: Partial<Saved>) {
 function query(refresh: boolean) {
   now = Date.now();
   for (const source of sources.list) sources.query(source, start(), refresh);
-  calculate();
+  renderHead();
+  renderProgress();
 }
 
 function calculate() {
   const snapshots = sources.snapshots();
-  report = prices && snapshots.size ? summarize(view, merge(snapshots, since(view, now)), pricer(prices.prices), now) : undefined;
+  const query = sources.switching && report ? { ...view, range: report.query.range } : view;
+  if (!sources.switching) displayedAt = now;
+  report = prices && snapshots.size ? summarize(query, merge(snapshots, since(query, displayedAt)), pricer(prices.prices), displayedAt) : undefined;
   render();
 }
 
-function computer(host: PanelHost) {
-  return h("span", { class: "group-name", title: host.name },
-    h("img", { src: host.icon, width: "16", height: "16", alt: "" }), h("span", { class: "project" }, host.name));
+function computer({ name, icon, localMark }: PanelHost) {
+  return h("span", { class: "group-name computer", title: name },
+    h("img", { src: icon, width: "16", height: "16", alt: "" }), h("span", { class: "computer-name" }, name),
+    localMark && h("img", { src: localMark.icon, width: "12", height: "12", alt: localMark.label, title: localMark.label }));
 }
 
 function stat(label: string, value: string, note = "", title = "") {
@@ -100,6 +105,12 @@ function table({ groups }: Report, dimension: Dimension) {
 
 function renderProgress() {
   progress.replaceChildren();
+  const switching = sources.switching && report;
+  content.setAttribute("aria-busy", String(!!switching));
+  if (switching) {
+    progress.append(h("p", { class: "reading" }, t("readingRange")
+      .replace("{next}", rangeName(view.range)).replace("{previous}", rangeName(switching.query.range))));
+  }
   for (const { host, scan, rows, failed } of sources.list) {
     if (!rows && !scan?.running || failed) {
       progress.append(h("div", { class: "progress" }, computer(host), h("span", {}, t(failed ? "failed" : host.status))));
@@ -111,7 +122,7 @@ function renderProgress() {
 function scanProgress(host: PanelHost, scan: Scan) {
   if (!scan.running) {
     const notes = [scan.stopped && !scan.at && t("cancelled"), scan.at && scan.stopped && t("kept"), scan.failed && `${count(scan.failed)} ${t("failedFiles")}`].filter(note => typeof note === "string");
-    return progress.append(...notes.map(note => h("p", { class: "warning" }, host.name + " · " + note)));
+    return progress.append(...notes.map(note => h("p", { class: "progress warning" }, computer(host), h("span", {}, note))));
   }
   const { done, total } = scan;
   const cancel = h("button", { class: "text-button", type: "button" }, t("cancel"));
@@ -122,7 +133,7 @@ function scanProgress(host: PanelHost, scan: Scan) {
 }
 
 function renderHead() {
-  const loaded = sources.list.filter(s => s.rows);
+  const loaded = sources.list.filter(s => s.rows && !sources.switching);
   const at = Math.min(...loaded.map(s => s.scan?.at ?? 0));
   const refresh = h("button", { class: "button", type: "button", title: t("refresh"), "aria-label": t("refresh"), disabled: sources.list.every(s => s.scan?.running || !s.host.channel) ? "" : undefined }, icon("refresh"));
   refresh.addEventListener("click", () => query(true));
@@ -146,7 +157,7 @@ function render() {
   renderProgress();
   if (!report) return content.replaceChildren();
   if (!report.totals.requests) {
-    return content.replaceChildren(h("p", { class: "empty" }, view.range === "all" && view.origin === "all" ? t("emptyFirst") : t("empty")));
+    return content.replaceChildren(h("p", { class: "empty" }, report.query.range === "all" && view.origin === "all" ? t("emptyFirst") : t("empty")));
   }
   const trend = { hour: "trendHour", day: "trendDay", week: "trendWeek" } as const;
   content.replaceChildren(stats(report.totals),
