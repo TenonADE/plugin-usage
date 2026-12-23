@@ -12,4 +12,4 @@ await build({
   platform: "browser", target: "chrome140", format: "esm", bundle: true, minify: true, logLevel: "warning",
 });
 for (const file of ["tenon-plugin.json", "LICENSE", "NOTICE"]) await copyFile(file, `package/${file}`);
-for (const file of ["index.html", "panel.css"]) await copyFile(`src/ui/${file}`, `package/ui/${file}`);
+for (const file of ["multi-host.html", "panel.css"]) await copyFile(`src/ui/${file}`, `package/ui/${file}`);

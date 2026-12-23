@@ -1,10 +1,10 @@
 // 插件进程入口：stdio JSON-RPC。
 import { createInterface } from "node:readline";
 import type { PluginRpcId, PluginRpcMessage } from "@tenonade/protocol/plugin-rpc";
-import { ORIGINS, RANGES, type Query, type ToPage, type ToProcess } from "./messages.ts";
+import type { ToPage, ToProcess } from "./messages.ts";
 import snapshot from "./prices.json" with { type: "json" };
-import { download, pricer, type Prices } from "./prices.ts";
-import { since, summarize } from "./report.ts";
+import { download, type Prices } from "./prices.ts";
+import { batches } from "./batches.ts";
 import { Scanner } from "./scanner.ts";
 import { Store } from "./store.ts";
 
@@ -23,15 +23,18 @@ function call(message: { method: "host.request" | "host.panelMessage"; params: o
   return reply.promise;
 }
 
-/** 打开的页面和它们正在看的范围。 */
+/** 本机页面的价格通道与各台电脑的数据通道分开。 */
+const viewers = new Set<string>();
+type Query = Extract<ToProcess, { type: "query" }>;
 const pages = new Map<string, Query>();
-// 页面关闭后发送会失败，不用处理。
-const push = (streamId: string, payload: ToPage) => void call({ method: "host.panelMessage", params: { streamId, payload } }).catch(() => {});
-const broadcast = (payload: ToPage) => { for (const streamId of pages.keys()) push(streamId, payload); };
+const pending = new Set<string>();
+const push = (streamId: string, payload: ToPage) => call({ method: "host.panelMessage", params: { streamId, payload } });
+function broadcast(ids: Iterable<string>, payload: ToPage) {
+  for (const id of ids) void push(id, payload).catch(() => {});
+}
 
-// 当前目录就是宿主给的插件数据目录。
 const store = new Store("usage.db");
-const scanner = new Scanner(store, command => call({ method: "host.request", params: { command } }), broadcast);
+const scanner = new Scanner(store, command => call({ method: "host.request", params: { command } }), status => broadcast(pages.keys(), status));
 
 function loadPrices() {
   const at = Number(store.get("pricesAt"));
@@ -40,32 +43,39 @@ function loadPrices() {
   if (cached) return { at, prices: JSON.parse(cached) as Prices };
   return { at: snapshotAt, prices: snapshot.prices };
 }
-let pricing = loadPrices();
+let pricing: ReturnType<typeof loadPrices> | undefined;
 let updating = false;
+const priceStatus = (failed = false): ToPage => ({ type: "prices", updating, ...(pricing ??= loadPrices()), ...(failed && { failed: true as const }) });
 
-const priceStatus = (failed = false): ToPage => ({ type: "prices", updating, at: pricing.at, ...(failed && { failed: true as const }) });
-
-function report(streamId: string) {
-  const query = pages.get(streamId);
-  if (!query) return;
-  const now = Date.now();
-  push(streamId, { type: "report", report: summarize(query, store.rows(since(query, now)), pricer(pricing.prices), now) });
+/** 一次只提交一批，等宿主给额度再读下一批。关闭或改范围后停止。 */
+async function sendRows(streamId: string, query: Query) {
+  const { id, since } = query;
+  try {
+    for (const data of batches(store.rows(since))) {
+      await push(streamId, { type: "batch", id, data });
+      if (pages.get(streamId) !== query) return;
+    }
+    await push(streamId, { type: "done", id });
+  } catch {
+    if (pages.get(streamId) === query) await push(streamId, { type: "error", id }).catch(() => {});
+  }
 }
-const reportAll = () => { for (const streamId of pages.keys()) report(streamId); };
 
 async function scan() {
+  if (scanner.status.running) return;
   try {
     await scanner.run();
   } catch (error) {
     log((error as Error).message);
   }
-  reportAll();
+  for (const id of pending) void sendRows(id, pages.get(id)!);
+  pending.clear();
 }
 
 async function updatePrices() {
   if (updating) return;
   updating = true;
-  broadcast(priceStatus());
+  broadcast(viewers, priceStatus());
   let failed = false;
   try {
     const prices = await download();
@@ -79,20 +89,27 @@ async function updatePrices() {
     log((error as Error).message);
   }
   updating = false;
-  broadcast(priceStatus(failed));
-  if (!failed) reportAll();
+  broadcast(viewers, priceStatus(failed));
 }
 
 function receive(streamId: string, message: ToProcess) {
-  if (!pages.has(streamId)) return;
   switch (message.type) {
-    case "query":
-      if (!RANGES.includes(message.query.range) || !ORIGINS.includes(message.query.origin)) return;
-      pages.set(streamId, message.query);
-      return report(streamId);
-    case "scan": return void scan();
+    case "prices":
+      viewers.add(streamId);
+      return broadcast([streamId], priceStatus());
+    case "query": {
+      if (!Number.isFinite(message.since)) return;
+      pages.set(streamId, message);
+      if (scanner.status.running || message.refresh) {
+        pending.add(streamId);
+        if (scanner.status.running) return broadcast([streamId], scanner.status);
+        return void scan();
+      }
+      broadcast([streamId], scanner.status);
+      return void sendRows(streamId, message);
+    }
     case "cancel": return scanner.cancel();
-    case "updatePrices": return void updatePrices();
+    case "updatePrices": if (viewers.has(streamId)) void updatePrices();
   }
 }
 
@@ -113,17 +130,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       scanner.cancel();
       write({ jsonrpc: "2.0", id: message.id, result: null });
       break;
-    case "panel.open": {
-      const { streamId } = message.params;
+    case "panel.open":
       write({ jsonrpc: "2.0", id: message.id, result: null });
-      pages.set(streamId, { range: "7d", origin: "all" });
-      push(streamId, priceStatus());
-      push(streamId, scanner.status);
-      void scan();
       break;
-    }
     case "panel.message": receive(message.params.streamId, message.params.payload as object as ToProcess); break;
     case "panel.close":
+      viewers.delete(message.params.streamId);
+      pending.delete(message.params.streamId);
       pages.delete(message.params.streamId);
       // 没有人看就不继续占用磁盘，下次打开接着扫。
       if (!pages.size) scanner.cancel();

@@ -2,8 +2,8 @@
   "id": "usage",
   "name": { "zh": "用量", "en": "Usage" },
   "description": {
-    "zh": "汇总 Tenon 和各个助手在这台电脑上的 token 用量和估算费用。",
-    "en": "Token usage and estimated cost across Tenon and every assistant on this computer."
+    "zh": "汇总 Tenon 和各个助手在勾选的电脑上的 token 用量和估算费用。",
+    "en": "Token usage and estimated cost across Tenon and every assistant on selected computers."
   },
   "version": "0.1.0",
   "api": 1,
@@ -12,7 +12,7 @@
   "contributes": {
     "usageHistory": true,
     "pages": [
-      { "id": "usage", "title": { "zh": "用量", "en": "Usage" }, "icon": "chart", "kind": "web", "entry": "ui/index.html" }
+      { "id": "usage", "title": { "zh": "用量", "en": "Usage" }, "icon": "chart", "kind": "web", "entry": "ui/multi-host.html" }
     ]
   }
 }

@@ -1,6 +1,6 @@
 // 按时间、助手、模型和项目汇总。
 import type { Bucket, Group, Query, Report, Totals } from "./messages.ts";
-import type { Row } from "./store.ts";
+import type { Row } from "./merge.ts";
 
 /** 每种分组最多列出这么多行，其余只报数量。 */
 const ROWS = 100;
@@ -26,13 +26,13 @@ export function since({ range }: Query, now: number) {
 
 export function summarize(query: Query, rows: Iterable<Row>, priceOf: (row: Row) => number | undefined, now: number): Report {
   const totals = empty();
-  const groups = { harness: new Map<string, Totals>(), model: new Map<string, Totals>(), project: new Map<string, Totals>() };
+  const groups = { harness: new Map<string, Totals>(), model: new Map<string, Totals>(), project: new Map<string, Totals>(), host: new Map<string, Totals>() };
   const quarters = new Map<number, Bucket["harnesses"]>();
   for (const row of rows) {
     if (query.origin !== "all" && !!row.tenon !== (query.origin === "tenon")) continue;
     const { harness } = row;
     const cost = priceOf(row);
-    for (const [name, key] of [["harness", harness], ["model", row.model ?? ""], ["project", row.project ?? ""]] as const) {
+    for (const [name, key] of [["harness", harness], ["model", row.model ?? ""], ["project", row.project ?? ""], ["host", row.host]] as const) {
       let group = groups[name].get(key);
       if (!group) groups[name].set(key, group = empty());
       add(group, row, cost);
@@ -49,7 +49,7 @@ export function summarize(query: Query, rows: Iterable<Row>, priceOf: (row: Row)
     const all: Group[] = [...map].map(([key, value]) => ({ key, ...value })).sort((a, b) => tokensOf(b) - tokensOf(a));
     return { rows: all.slice(0, ROWS), rest: Math.max(0, all.length - ROWS) };
   };
-  return { query, totals, ...bucketize(query, quarters, now), groups: { harness: top(groups.harness), model: top(groups.model), project: top(groups.project) } };
+  return { query, totals, ...bucketize(query, quarters, now), groups: { harness: top(groups.harness), model: top(groups.model), project: top(groups.project), host: top(groups.host) } };
 }
 
 function add(target: Totals, row: Row, cost: number | undefined) {
@@ -68,7 +68,7 @@ function addCost(target: Pick<Totals, "requests" | "cost" | "unpriced">, row: Ro
 
 function bucketize(query: Query, quarters: Map<number, Bucket["harnesses"]>, now: number): Pick<Report, "unit" | "buckets"> {
   const today = midnight(now);
-  const first = query.range === "all" ? midnight(Math.min(now, ...quarters.keys())) : since(query, now);
+  const first = query.range === "all" ? midnight([...quarters.keys()].reduce((first, at) => Math.min(first, at), now)) : since(query, now);
   const days = Math.round((today - first) / 86_400_000) + 1;
   const unit = query.range === "today" ? "hour" : days > DAYS ? "week" : "day";
   const starts: number[] = [];

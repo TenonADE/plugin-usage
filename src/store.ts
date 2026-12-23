@@ -6,19 +6,16 @@ import type { Usage } from "./readers.ts";
 /** 解析方法变了就加一，旧结果全部重新扫描。 */
 const VERSION = 2;
 
-/** Tenon 收到回复比助手自己记下的时间略晚。 */
-const LAG_MS = 2000;
-/** agy 记的是开始时间，与 Tenon 相差整个生成过程。 */
-const MATCH_MS = 600_000;
-
 const tenonKey = ({ runId, request: { at, inputTokens, cacheReadTokens = 0, outputTokens = 0 } }: UsageRecord) =>
   `tenon:${runId}:${at}:${inputTokens}:${cacheReadTokens}:${outputTokens}`;
 
-export interface Row extends Omit<Usage, "key" | "root" | "cost" | "model" | "project"> {
+export interface RequestRow extends Omit<Usage, "root" | "cost" | "model" | "project"> {
   root: string | null;
   model: string | null;
   project: string | null;
   cost: number | null;
+  /** 记录来源和会话归类是两回事。 */
+  native: number;
   tenon: number;
 }
 
@@ -40,9 +37,6 @@ export class Store {
           cacheWriteLong INTEGER NOT NULL, output INTEGER NOT NULL, calls INTEGER NOT NULL, cost REAL
         ) STRICT;
         CREATE INDEX requests_by_time ON requests(at);
-        CREATE INDEX requests_by_tokens ON requests(input, cacheRead, cacheWrite, at);
-        -- 本机记录里有用量的原生会话（含子 agent），以及已经读到的最晚时间。
-        CREATE TABLE native (harness TEXT NOT NULL, session TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (harness, session)) STRICT;
         -- 在 Tenon 里打开过的原生会话。
         CREATE TABLE tenon (harness TEXT NOT NULL, session TEXT NOT NULL, project TEXT, PRIMARY KEY (harness, session)) STRICT;
         PRAGMA user_version = ${VERSION};
@@ -92,11 +86,7 @@ export class Store {
 
   saveFile(path: string, stamp: string, requests: Usage[]) {
     this.transaction(() => {
-      const native = this.db.prepare("INSERT INTO native VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET until = max(until, excluded.until)");
-      for (const usage of requests) {
-        this.insert(usage, false);
-        for (const session of [usage.session, usage.root]) if (session) native.run(usage.harness, session, usage.at);
-      }
+      for (const usage of requests) this.insert(usage, false);
       this.db.prepare("INSERT OR REPLACE INTO files VALUES (?, ?)").run(path, stamp);
     });
   }
@@ -127,26 +117,17 @@ export class Store {
     });
   }
 
-  /**
-   * 去重后的请求。以各 harness 的本机记录为准，它更完整，也包含 Tenon 之外的。
-   * Tenon 自己的记录只补本机记录还没有的：会话在另一台电脑上运行，或最近的请求还没写进、读到本机记录。
-   * 两边没有共同的请求 ID。同一请求的输入和缓存 token 总是相等，时间相差很小，据此认出；输出和模型有时只有一边有，不参与比较。
-   * 早于本机已读到的时间却对不上的不计，宁可少算也不重复。
-   * 会话在 Tenon 里打开过时，tenon 为 1，项目以 Tenon 的为准。
-   */
-  rows(since: number): Iterable<Row> {
+  /** 保留原始请求和去重标识。跨电脑的会话归类、请求去重和计价由页面统一处理。 */
+  rows(since: number): Iterable<RequestRow> {
     return this.db.prepare(`
-      SELECT r.harness, r.session, r.root, r.at, r.model, r.input, r.cacheRead, r.cacheWrite, r.cacheWriteLong, r.output, r.calls, r.cost,
+      SELECT r.key, NOT r.tenon AS native, r.harness, r.session, r.root, r.at, r.model,
+        r.input, r.cacheRead, r.cacheWrite, r.cacheWriteLong, r.output, r.calls, r.cost,
         r.tenon OR own.session IS NOT NULL OR main.session IS NOT NULL AS tenon,
         CASE WHEN own.session IS NOT NULL THEN own.project WHEN main.session IS NOT NULL THEN main.project ELSE r.project END AS project
       FROM requests r
       LEFT JOIN tenon own ON own.harness = r.harness AND own.session = r.session
       LEFT JOIN tenon main ON main.harness = r.harness AND main.session = r.root
-      WHERE r.at >= ? AND NOT (r.tenon AND (
-        EXISTS (SELECT 1 FROM native n WHERE n.harness = r.harness AND n.session = r.session AND n.until >= r.at - ${LAG_MS})
-        OR EXISTS (SELECT 1 FROM requests n WHERE NOT n.tenon AND n.harness = r.harness AND r.session IN (n.session, n.root) AND n.input = r.input
-          AND n.cacheRead = r.cacheRead AND n.cacheWrite = r.cacheWrite AND n.at BETWEEN r.at - ${MATCH_MS} AND r.at + ${MATCH_MS})
-      ))
-    `).iterate(since) as Iterable<unknown> as Iterable<Row>;
+      WHERE r.at >= ?
+    `).iterate(since) as Iterable<unknown> as Iterable<RequestRow>;
   }
 }

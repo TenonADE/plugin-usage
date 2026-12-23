@@ -11,12 +11,15 @@ import { zstdCompressSync } from "node:zlib";
 import type { UsageRecord } from "@tenonade/protocol";
 import { decodePluginManifest } from "@tenonade/protocol/plugin-manifest";
 import { decodePluginRpc } from "@tenonade/protocol/plugin-rpc";
-import type { Query, Report, ToPage, ToProcess } from "../src/messages.ts";
+import type { Query, ToPage, ToProcess } from "../src/messages.ts";
 import snapshot from "../src/prices.json" with { type: "json" };
 import { pick, pricer } from "../src/prices.ts";
 import { since, summarize } from "../src/report.ts";
 import { Scanner } from "../src/scanner.ts";
-import { Store, type Row } from "../src/store.ts";
+import { Store } from "../src/store.ts";
+import { merge, type Row } from "../src/merge.ts";
+import { Sources } from "../src/ui/sources.ts";
+import { batches } from "../src/batches.ts";
 
 process.env.TZ = "Asia/Kolkata";
 const DIRECTORIES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "ANTIGRAVITY_HOME", "GROK_HOME"];
@@ -50,7 +53,7 @@ const scan = async (store: Store, records: UsageRecord[] = []) => {
   await scanner.run();
   return scanner.status;
 };
-const rows = (store: Store) => [...store.rows(0)].map(row => ({ ...row })).sort((a, b) => a.at - b.at);
+const rows = (store: Store) => [...merge(new Map([["A", [...store.rows(0)]]]), 0)].sort((a, b) => a.at - b.at);
 const brief = (store: Store) => rows(store).map(({ harness, session, model, project, input, cacheRead, cacheWrite, output, calls, cost, tenon }) =>
   [harness, session, model, project, input, cacheRead, cacheWrite, output, calls, cost, tenon]);
 
@@ -250,7 +253,7 @@ test("重新扫描时取消或出错，仍是上一次的完整结果，之后�
 });
 
 const row = (fields: Partial<Row> = {}): Row => ({
-  harness: "claude", session: "s", root: null, at: stamp(0), model: "claude-demo", project: "/work",
+  key: "request", native: 1, host: "A", harness: "claude", session: "s", root: null, at: stamp(0), model: "claude-demo", project: "/work",
   input: 1e6, cacheRead: 0, cacheWrite: 0, cacheWriteLong: 0, output: 0, calls: 1, cost: null, tenon: 0, ...fields,
 });
 
@@ -337,15 +340,18 @@ async function checkPage(cachedAt: number | undefined, expectedAt: number, cost:
     }
   };
   const send = (payload: ToProcess) => write({ method: "panel.message", params: { streamId: "p", payload } });
-  const reported = (message: ToPage): message is { type: "report"; report: Report } => message.type === "report";
   write({ id: 1, method: "initialize", params: { api: 1, dataDir: home } });
   write({ id: 2, method: "panel.open", params: { streamId: "p", viewId: "usage", context: { locale: "zh" } } });
+  send({ type: "prices" });
   const prices = await until((message): message is Extract<ToPage, { type: "prices" }> => message.type === "prices");
   assert.equal(prices.at, expectedAt);
-  const { report } = await until(reported);
-  assert.deepEqual([report.query.range, report.totals.requests, report.totals.unpriced, report.totals.cost], ["7d", 1, 0, cost]);
-  send({ type: "query", query: { range: "all", origin: "tenon" } });
-  assert.equal((await until(reported)).report.totals.requests, 0);
+  const sources = new Sources(async message => { send(message); }, () => {});
+  sources.sync([{ id: "A", channel: 1, name: "A", status: "ready", icon: "" }], 0);
+  const batch = await until((message): message is Extract<ToPage, { type: "batch" }> => message.type === "batch");
+  await sources.receive(batch, 1);
+  await sources.receive(await until((m): m is Extract<ToPage, { type: "done" }> => m.type === "done"), 1);
+  const report = summarize({ range: "7d", origin: "all" }, merge(sources.snapshots(), 0), pricer(prices.prices), Date.now());
+  assert.deepEqual([report.totals.requests, report.totals.unpriced, report.totals.cost], [1, 0, cost]);
   assert.deepEqual(logs, []);
   send({ type: "updatePrices" });
   await until((message): message is Extract<ToPage, { type: "prices" }> => message.type === "prices" && !!message.failed);
@@ -354,3 +360,61 @@ async function checkPage(cachedAt: number | undefined, expectedAt: number, cost:
   child.stdin.end();
   await exited;
 }
+
+test("委派：A 有补录、B 有原生请求，计入 B，项目归 A，单独勾选任一台也可查看", () => {
+  const a = setup().store, b = setup().store;
+  a.saveTenon([record("claude", "s", 35, { request: { at: stamp(35), inputTokens: 123 } })]);
+  b.saveFile("b", "1", [{ key: "native", harness: "claude", session: "s", at: stamp(1), input: 123,
+    cacheRead: 0, cacheWrite: 0, cacheWriteLong: 0, output: 7, calls: 1, cost: 0.2, project: "/remote" }]);
+  const both = new Map([["A", [...a.rows(0)]], ["B", [...b.rows(0)]]]);
+  const all = [...merge(both, 0)];
+  assert.deepEqual(all.map(r => [r.host, r.tenon, r.project, r.cost]), [["B", 1, "/tenon-project", 0.2]]);
+  assert.equal([...merge(both, stamp(10))].length, 0);
+  both.delete("A");
+  assert.equal([...merge(both, 0)][0]?.project, "/remote");
+  assert.equal([...merge(new Map([["A", [...a.rows(0)]]]), 0)][0]?.host, "A");
+  a.close();
+  b.close();
+});
+
+test("镜像：原生历史与子助手不重复。移交后相同会话的新请求仍计入", () => {
+  const first = row({ key: "r1", at: stamp(1) });
+  const child = row({ key: "child", session: "sub", root: "s", at: stamp(2) });
+  const copy = row({ native: 0, tenon: 1, key: "tenon", at: stamp(3), project: "/A" });
+  const next = row({ key: "r2", at: stamp(4) });
+  assert.equal([...merge(new Map([["A", [copy]], ["B", [{ ...copy, key: "other-run" }]]]), 0)].length, 1);
+  const sources = new Map([["A", [first, copy]], ["B", [first, child, next, copy]]]);
+  assert.deepEqual([...merge(sources, 0)].map(r => [r.key, r.host, r.project]),
+    [["r1", "A", "/A"], ["child", "B", "/A"], ["r2", "B", "/A"]]);
+});
+
+test("切换勾选、重连和切换范围都丢弃迟到批次，断线清空，慢机不挡已完成的机器", async () => {
+  const sources = new Sources(async () => {}, () => {});
+  const a = { id: "A", name: "A", icon: "", channel: 1, status: "ready" as const };
+  const b = { ...a, id: "B", channel: 2 };
+  const data = [...batches([row()])][0]!;
+  sources.sync([a, b], 0);
+  await sources.receive({ type: "batch", id: 1, data }, 1);
+  await sources.receive({ type: "done", id: 1 }, 1);
+  assert.equal(sources.snapshots().get("A")!.length, 1);
+  const late = sources.receive({ type: "batch", id: 2, data }, 2);
+  sources.sync([a], 0);
+  sources.sync([a, { ...b, channel: 3 }], 0);
+  await late;
+  await sources.receive({ type: "done", id: 2 }, 2);
+  assert.equal(sources.snapshots().size, 1);
+  sources.query(sources.list[1]!, 5, false);
+  await sources.receive({ type: "done", id: 3 }, 3);
+  assert.equal(sources.snapshots().size, 1);
+  sources.sync([{ ...a, channel: undefined, status: "offline" }], 0);
+  assert.equal(sources.snapshots().size, 0);
+});
+
+test("跨机同一模型，按每次请求的上下文分档并保留助手自报费用", () => {
+  const price = pricer({ m: { input: 1, output: 1, tiers: [{ tier: { type: "context", size: 200_000 }, input: 4, output: 4 }] } });
+  const sources = new Map([["A", [row({ model: "m", input: 150_000 })]],
+    ["B", [row({ key: "long", model: "m", input: 150_000, cacheRead: 100_000 }), row({ key: "paid", cost: 0.25 })]]]);
+  const report = summarize({ range: "all", origin: "all" }, merge(sources, 0), price, stamp(10));
+  assert.equal(report.totals.cost, 1.4);
+  assert.equal(report.groups.host.rows.find(r => r.key === "B")?.cost, 1.25);
+});

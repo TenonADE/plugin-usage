@@ -12,7 +12,8 @@ const zh = {
   trendHour: "每小时", trendDay: "每天", trendWeek: "每周", harness: "助手", model: "模型", project: "项目", unknownModel: "未知模型", noProject: "没有项目",
   rest: "其余 ", restItems: " 项没有列出", empty: "这段时间没有用量", emptyFirst: "还没有用量记录", range: "时间范围", origin: "来源", weekOf: " 起的一周",
   sources: "“在 Tenon 里”指用 Tenon 打开过的会话，其余来自各个助手自己的本机记录。同一次请求只算一次。",
-  disconnected: "连接已断开",
+  host: "电脑", summary: "已汇总 ", computers: " 台", opening: "正在连接", ready: "正在读取", offline: "离线",
+  disabled: "未启用用量插件", outdated: "插件版本过旧", failed: "读取失败",
 };
 const en: Record<keyof typeof zh, string> = {
   requestCount: " requests", scanning: "Reading records on this computer", scanningTenon: "Reading Tenon's records", cancel: "Cancel", refresh: "Scan again", updated: "Updated ",
@@ -25,7 +26,8 @@ const en: Record<keyof typeof zh, string> = {
   trendHour: "Hourly", trendDay: "Daily", trendWeek: "Weekly", harness: "Assistant", model: "Model", project: "Project", unknownModel: "Unknown model", noProject: "No project",
   rest: "", restItems: " more not listed", empty: "No usage in this period", emptyFirst: "No usage recorded yet", range: "Time range", origin: "Source", weekOf: " week",
   sources: "“In Tenon” means sessions opened with Tenon. The rest comes from each assistant's own records on this computer. Each request is counted once.",
-  disconnected: "Disconnected",
+  host: "Computer", summary: "Included ", computers: " computers", opening: "Connecting", ready: "Loading", offline: "Offline",
+  disabled: "Usage plugin disabled", outdated: "Plugin out of date", failed: "Failed to load",
 };
 const ranges: Record<"zh" | "en", Record<Range, string>> = {
   zh: { today: "今天", "7d": "7 天", "30d": "30 天", all: "全部" },

@@ -1,5 +1,5 @@
 // 模型的公开价格，来自 models.dev（MIT）。只在用户点“更新价格”时下载，平时用快照或缓存。
-import type { Row } from "./store.ts";
+import type { Row } from "./merge.ts";
 
 const SOURCE = "https://models.dev/api.json";
 /** 只取模型厂商自己的报价，转售商的不可比。 */

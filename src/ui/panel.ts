@@ -1,5 +1,9 @@
-// 页面入口：筛选、合计、趋势图和三种分组。
-import type {} from "@tenonade/protocol/panel";
+// 页面入口：筛选、合计、趋势图和按电脑等分组。
+import type { PanelHost } from "@tenonade/protocol/panel";
+import { merge, MATCH_MS } from "../merge.ts";
+import { pricer } from "../prices.ts";
+import { since, summarize } from "../report.ts";
+import { Sources } from "./sources.ts";
 import { ORIGINS, RANGES, type Group, type Query, type Report, type ToPage, type Totals, type ToProcess } from "../messages.ts";
 import { chart, swatch, type Metric } from "./chart.ts";
 import { h, icon } from "./dom.ts";
@@ -10,13 +14,15 @@ type Prices = Extract<ToPage, { type: "prices" }>;
 type Dimension = keyof Report["groups"];
 interface Saved extends Query { metric: Metric; dimension: Dimension }
 
-const DIMENSIONS = ["harness", "model", "project"] as const;
+const DIMENSIONS = ["harness", "model", "project", "host"] as const;
 const panel = window.tenonPanel;
-const send = (message: ToProcess) => void panel.send(message as object as Record<string, never>).catch(() => {});
+const send = (message: ToProcess, channel?: number) => panel.send(message, channel);
+const sources = new Sources(send, calculate);
 
 let view: Saved = { range: "7d", origin: "all", metric: "tokens", dimension: "harness" };
 let report: Report | undefined;
-let scan: Scan | undefined;
+let now = Date.now();
+const start = () => Math.max(0, since(view, now) - MATCH_MS);
 let prices: Prices | undefined;
 
 const head = h("header");
@@ -35,10 +41,27 @@ function choices<T extends string>(label: string, options: readonly T[], selecte
 function change(next: Partial<Saved>) {
   view = { ...view, ...next };
   panel.update({ state: { ...view } });
-  if (next.range || next.origin) query();
+  if (next.range) query(false);
+  else if (next.origin) calculate();
+  else render();
+}
+
+function query(refresh: boolean) {
+  now = Date.now();
+  for (const source of sources.list) sources.query(source, start(), refresh);
+  calculate();
+}
+
+function calculate() {
+  const snapshots = sources.snapshots();
+  report = prices && snapshots.size ? summarize(view, merge(snapshots, since(view, now)), pricer(prices.prices), now) : undefined;
   render();
 }
-const query = () => send({ type: "query", query: { range: view.range, origin: view.origin } });
+
+function computer(host: PanelHost) {
+  return h("span", { class: "group-name", title: host.name },
+    h("img", { src: host.icon, width: "16", height: "16", alt: "" }), h("span", { class: "project" }, host.name));
+}
 
 function stat(label: string, value: string, note = "", title = "") {
   return h("div", { class: "stat", title }, h("div", { class: "stat-label" }, label), h("div", { class: "stat-value" }, value), note && h("div", { class: "stat-note" }, note));
@@ -58,6 +81,7 @@ function stats(totals: Totals) {
 function groupName(dimension: Dimension, key: string) {
   if (dimension === "harness") return h("span", { class: "group-name" }, swatch(key), harnessName(key));
   if (dimension === "model") return h("span", { class: "group-name" }, key || t("unknownModel"));
+  if (dimension === "host") return computer(sources.list.find(({ host }) => host.id === key)!.host);
   const name = key.split("/").findLast(Boolean);
   return h("span", { class: "group-name", title: key }, h("span", { class: "project" }, name ?? t("noProject")),
     !!key && h("span", { class: "path" }, key));
@@ -75,30 +99,43 @@ function table({ groups }: Report, dimension: Dimension) {
 }
 
 function renderProgress() {
-  if (!scan?.running) {
-    const notes = [scan && !scan.at && t("cancelled"), scan?.at && scan.stopped && t("kept"), scan?.failed && `${count(scan.failed)} ${t("failedFiles")}`].filter(note => typeof note === "string");
-    return progress.replaceChildren(...notes.map(note => h("p", { class: "warning" }, note)));
+  progress.replaceChildren();
+  for (const { host, scan, rows, failed } of sources.list) {
+    if (!rows && !scan?.running || failed) {
+      progress.append(h("div", { class: "progress" }, computer(host), h("span", {}, t(failed ? "failed" : host.status))));
+    }
+    if (scan) scanProgress(host, scan);
+  }
+}
+
+function scanProgress(host: PanelHost, scan: Scan) {
+  if (!scan.running) {
+    const notes = [scan.stopped && !scan.at && t("cancelled"), scan.at && scan.stopped && t("kept"), scan.failed && `${count(scan.failed)} ${t("failedFiles")}`].filter(note => typeof note === "string");
+    return progress.append(...notes.map(note => h("p", { class: "warning" }, host.name + " · " + note)));
   }
   const { done, total } = scan;
   const cancel = h("button", { class: "text-button", type: "button" }, t("cancel"));
-  cancel.addEventListener("click", () => send({ type: "cancel" }));
-  progress.replaceChildren(h("div", { class: "progress" },
+  cancel.addEventListener("click", () => void send({ type: "cancel" }, host.channel).catch(() => {}));
+  progress.append(h("div", { class: "progress" }, computer(host),
     h("span", {}, total ? `${t("scanning")} ${count(done)} / ${count(total)}` : t("scanningTenon")),
     h("progress", { max: String(total || 1), value: total ? String(done) : undefined }), cancel));
 }
 
 function renderHead() {
-  const refresh = h("button", { class: "button", type: "button", title: t("refresh"), "aria-label": t("refresh"), disabled: scan?.running ? "" : undefined }, icon("refresh"));
-  refresh.addEventListener("click", () => send({ type: "scan" }));
+  const loaded = sources.list.filter(s => s.rows);
+  const at = Math.min(...loaded.map(s => s.scan?.at ?? 0));
+  const refresh = h("button", { class: "button", type: "button", title: t("refresh"), "aria-label": t("refresh"), disabled: sources.list.every(s => s.scan?.running || !s.host.channel) ? "" : undefined }, icon("refresh"));
+  refresh.addEventListener("click", () => query(true));
   // 页面名称由桌面端显示在上方。
   head.replaceChildren(h("div", { class: "filters" }, choices(t("range"), RANGES, view.range, rangeName, range => change({ range })),
     choices(t("origin"), ORIGINS, view.origin, originName, origin => change({ origin }))),
-  h("span", { class: "updated" }, scan?.at ? t("updated") + date(scan.at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""), refresh);
+  h("span", { class: "updated" }, t("summary") + loaded.length + "/" + sources.list.length + t("computers"),
+    !!loaded.length && !!at && " · " + t("updated") + date(at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })), refresh);
 }
 
 function priceLine() {
   const update = h("button", { class: "text-button", type: "button", title: t("priceSource"), disabled: prices?.updating ? "" : undefined }, prices?.updating ? t("priceUpdating") : t("priceUpdate"));
-  update.addEventListener("click", () => send({ type: "updatePrices" }));
+  update.addEventListener("click", () => void send({ type: "updatePrices" }).catch(() => {}));
   const state = prices?.failed ? t("priceFailed") : prices?.at ? t("priceAt") + date(prices.at, { year: "numeric", month: "short", day: "numeric" }) : t("priceNone");
   return h("div", { class: "notes" }, h("p", {}, h("span", { class: prices?.failed ? "warning" : "" }, state), update, h("span", {}, t("priceSource"))),
     h("p", {}, t("costNote")), h("p", {}, t("sources")));
@@ -109,8 +146,6 @@ function render() {
   renderProgress();
   if (!report) return content.replaceChildren();
   if (!report.totals.requests) {
-    // 首次扫描还没有结果时，进度条已经说明了状态。
-    if (scan?.running) return content.replaceChildren();
     return content.replaceChildren(h("p", { class: "empty" }, view.range === "all" && view.origin === "all" ? t("emptyFirst") : t("empty")));
   }
   const trend = { hour: "trendHour", day: "trendDay", week: "trendWeek" } as const;
@@ -121,19 +156,6 @@ function render() {
     priceLine());
 }
 
-panel.onMessage(payload => {
-  const message = payload as object as ToPage;
-  if (message.type === "report") {
-    // 快速切换时丢掉上一个范围的结果。
-    if (message.report.query.range !== view.range || message.report.query.origin !== view.origin) return;
-    ({ report } = message);
-  } else if (message.type === "scan") {
-    scan = message;
-    renderHead();
-    return renderProgress();
-  } else prices = message;
-  render();
-});
 let { locale } = panel.environment;
 panel.onEnvironment(environment => {
   // 深浅和主题由 CSS 处理，只有换了语言才重画。
@@ -145,5 +167,26 @@ panel.onEnvironment(environment => {
 render();
 const { state } = await panel.ready;
 view = { ...view, ...state as Partial<Saved> | undefined };
-query();
-render();
+panel.onMessage(async (payload, channel) => {
+  const message = payload as object as ToPage;
+  if (channel !== undefined) {
+    await sources.receive(message, channel);
+    if (message.type === "scan") {
+      renderHead();
+      renderProgress();
+    }
+  } else if (message.type === "prices") {
+    prices = message;
+    calculate();
+  }
+});
+panel.onHosts!(hosts => {
+  // 已汇总的电脑退出才需要立即重算。名称、图标或深浅改变时不打断趋势图的悬停。
+  const before = sources.snapshots().size;
+  sources.sync(hosts, start());
+  if (sources.snapshots().size !== before) return calculate();
+  renderHead();
+  renderProgress();
+  if (view.dimension === "host" && report) content.querySelector(".table")?.replaceWith(table(report, "host"));
+});
+await send({ type: "prices" });
