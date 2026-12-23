@@ -41,9 +41,9 @@ export function summarize(query: Query, rows: Iterable<Row>, priceOf: (row: Row)
     const quarter = Math.floor(row.at / QUARTER) * QUARTER;
     let bucket = quarters.get(quarter);
     if (!bucket) quarters.set(quarter, bucket = {});
-    const value = bucket[harness] ??= { tokens: 0, cost: 0 };
+    const value = bucket[harness] ??= { tokens: 0, requests: 0, cost: 0, unpriced: 0 };
     value.tokens += tokensOf(row);
-    value.cost += cost ?? 0;
+    addCost(value, row, cost);
   }
   const top = (map: Map<string, Totals>) => {
     const all: Group[] = [...map].map(([key, value]) => ({ key, ...value })).sort((a, b) => tokensOf(b) - tokensOf(a));
@@ -53,11 +53,15 @@ export function summarize(query: Query, rows: Iterable<Row>, priceOf: (row: Row)
 }
 
 function add(target: Totals, row: Row, cost: number | undefined) {
-  target.requests += row.calls;
+  addCost(target, row, cost);
   target.input += row.input;
   target.cacheRead += row.cacheRead;
   target.cacheWrite += row.cacheWrite;
   target.output += row.output;
+}
+
+function addCost(target: Pick<Totals, "requests" | "cost" | "unpriced">, row: Row, cost: number | undefined) {
+  target.requests += row.calls;
   if (cost === undefined) target.unpriced += row.calls;
   else target.cost += cost;
 }
@@ -73,10 +77,12 @@ function bucketize(query: Query, quarters: Map<number, Bucket["harnesses"]>, now
   const buckets: Bucket[] = starts.map(at => ({ at, harnesses: {} }));
   for (const [quarter, harnesses] of quarters) {
     const bucket = buckets.findLast(({ at }) => at <= quarter) ?? buckets[0]!;
-    for (const [name, { tokens, cost }] of Object.entries(harnesses)) {
-      const value = bucket.harnesses[name] ??= { tokens: 0, cost: 0 };
+    for (const [name, { tokens, requests, cost, unpriced }] of Object.entries(harnesses)) {
+      const value = bucket.harnesses[name] ??= { tokens: 0, requests: 0, cost: 0, unpriced: 0 };
       value.tokens += tokens;
+      value.requests += requests;
       value.cost += cost;
+      value.unpriced += unpriced;
     }
   }
   return { unit, buckets };

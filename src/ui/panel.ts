@@ -3,7 +3,7 @@ import type {} from "@tenonade/protocol/panel";
 import { ORIGINS, RANGES, type Group, type Query, type Report, type ToPage, type Totals, type ToProcess } from "../messages.ts";
 import { chart, swatch, type Metric } from "./chart.ts";
 import { h, icon } from "./dom.ts";
-import { compact, count, date, harnessName, money, originName, percent, rangeName, t } from "./text.ts";
+import { compact, costNote, costText, count, date, harnessName, originName, percent, rangeName, t } from "./text.ts";
 
 type Scan = Extract<ToPage, { type: "scan" }>;
 type Prices = Extract<ToPage, { type: "prices" }>;
@@ -40,19 +40,15 @@ function change(next: Partial<Saved>) {
 }
 const query = () => send({ type: "query", query: { range: view.range, origin: view.origin } });
 
-function costText({ cost, unpriced, requests }: Totals) {
-  return requests && unpriced === requests ? t("noPrice") : money(cost);
-}
-
 function stat(label: string, value: string, note = "", title = "") {
   return h("div", { class: "stat", title }, h("div", { class: "stat-label" }, label), h("div", { class: "stat-value" }, value), note && h("div", { class: "stat-note" }, note));
 }
 
 function stats(totals: Totals) {
-  const { requests, input, cacheRead, cacheWrite, output, unpriced } = totals;
+  const { requests, input, cacheRead, cacheWrite, output } = totals;
   const sent = input + cacheRead + cacheWrite;
   return h("div", { class: "stats" },
-    stat(t("estimate"), costText(totals), unpriced && unpriced < requests ? `${count(unpriced)} ${t("partial")}` : ""),
+    stat(t("estimate"), costText(totals), costNote(totals)),
     stat(t("total"), compact(sent + output), count(requests) + t("requestCount"), count(sent + output)),
     stat(t("input"), compact(input), cacheWrite ? `${t("cacheWrite")} ${compact(cacheWrite)}` : "", count(input)),
     stat(t("cacheRead"), compact(cacheRead), sent ? t("hitRate") + percent(cacheRead / sent) : "", count(cacheRead)),
@@ -72,7 +68,7 @@ function table({ groups }: Report, dimension: Dimension) {
   const number = (value: number) => h("td", { title: count(value) }, compact(value));
   const row = (group: Group) => h("tr", {}, h("th", { scope: "row" }, groupName(dimension, group.key)), h("td", {}, count(group.requests)),
     number(group.input), number(group.cacheRead), number(group.cacheWrite), number(group.output),
-    h("td", { class: group.unpriced === group.requests ? "muted" : "", title: group.unpriced ? `${count(group.unpriced)} ${t("partial")}` : "" }, costText(group)));
+    h("td", { class: group.unpriced === group.requests ? "muted" : "", title: costNote(group) }, costText(group)));
   return h("div", { class: "table" }, h("table", {},
     h("thead", {}, h("tr", {}, ...[t(dimension), t("requests"), t("input"), t("cacheRead"), t("cacheWrite"), t("output"), t("cost")].map(name => h("th", { scope: "col" }, name)))),
     h("tbody", {}, ...rows.map(row))), rest > 0 && h("p", { class: "muted" }, t("rest") + count(rest) + t("restItems")));
@@ -80,7 +76,7 @@ function table({ groups }: Report, dimension: Dimension) {
 
 function renderProgress() {
   if (!scan?.running) {
-    const notes = [!scan?.at && scan && t("cancelled"), scan?.failed && `${count(scan.failed)} ${t("failedFiles")}`].filter(note => typeof note === "string");
+    const notes = [scan && !scan.at && t("cancelled"), scan?.at && scan.stopped && t("kept"), scan?.failed && `${count(scan.failed)} ${t("failedFiles")}`].filter(note => typeof note === "string");
     return progress.replaceChildren(...notes.map(note => h("p", { class: "warning" }, note)));
   }
   const { done, total } = scan;
@@ -138,7 +134,13 @@ panel.onMessage(payload => {
   } else prices = message;
   render();
 });
-panel.onEnvironment(render);
+let { locale } = panel.environment;
+panel.onEnvironment(environment => {
+  // 深浅和主题由 CSS 处理，只有换了语言才重画。
+  if (environment.locale === locale) return;
+  ({ locale } = environment);
+  render();
+});
 
 render();
 const { state } = await panel.ready;

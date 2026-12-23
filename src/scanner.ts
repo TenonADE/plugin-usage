@@ -1,4 +1,5 @@
-// 扫描本机记录和 Tenon 的用量记录。多个页面共用一次扫描，中途取消时已读完的文件有效。
+// 扫描本机记录和 Tenon 的用量记录。多个页面共用一次扫描。
+// 首次扫描边读边存，取消后接着读。之后的扫描读完才一起存，中途取消或出错时仍是上一次的完整结果。
 import { stat } from "node:fs/promises";
 import type { ListUsageRequests, UsageRequestPage } from "@tenonade/protocol";
 import type { ToPage } from "./messages.ts";
@@ -14,6 +15,7 @@ export class Scanner {
   private readonly request: (command: ListUsageRequests) => Promise<unknown>;
   private readonly changed: (status: Status) => void;
   private cancelled = false;
+  private saves: (() => void)[] = [];
   status: Status;
 
   constructor(store: Store, request: (command: ListUsageRequests) => Promise<unknown>, changed: (status: Status) => void) {
@@ -35,33 +37,41 @@ export class Scanner {
   async run() {
     if (this.status.running) return;
     this.cancelled = false;
-    this.update({ running: true, done: 0, total: 0, failed: 0 });
+    this.saves = [];
+    // 先当作没有扫完，全部读完才改掉。
+    this.update({ running: true, done: 0, total: 0, failed: 0, stopped: true });
     try {
       await this.tenon();
       await this.native();
       if (!this.cancelled) {
         const at = Date.now();
-        this.store.set("scannedAt", String(at));
-        this.status = { ...this.status, at };
+        this.store.transaction(() => {
+          for (const save of this.saves) save();
+          this.store.set("scannedAt", String(at));
+        });
+        this.status = { ...this.status, at, stopped: undefined };
       }
     } finally {
+      this.saves = [];
       this.update({ running: false });
     }
   }
 
-  /** 从新到旧读，读到已经存过的为止。 */
+  private save(run: () => void) {
+    if (this.status.at) this.saves.push(run);
+    else run();
+  }
+
+  /** 从新到旧读，读到已经存过的为止。首次没有读到头时中间会缺一段，要重新读完。 */
   private async tenon() {
-    // 上次没有读到头时，中间会缺一段，要重新读完。
-    const complete = this.store.get("tenonComplete") === "1";
-    this.store.set("tenonComplete", "0");
     let cursor: string | undefined;
     do {
       if (this.cancelled) return;
       const page = await this.request({ type: "ListUsageRequests", limit: 500, cursor }) as UsageRequestPage;
-      if (!this.store.saveTenon(page.requests) && complete) break;
+      if (this.status.at && !this.store.hasNew(page.requests)) break;
+      this.save(() => this.store.saveTenon(page.requests));
       cursor = page.nextCursor;
     } while (cursor);
-    this.store.set("tenonComplete", "1");
   }
 
   private async native() {
@@ -86,7 +96,7 @@ export class Scanner {
       const found: Usage[] = [];
       try {
         await reader.read(path, usage => { if (usage.at) found.push(usage); });
-        this.store.saveFile(path, stamp, found);
+        this.save(() => this.store.saveFile(path, stamp, found));
       } catch {
         this.status.failed++;
       }

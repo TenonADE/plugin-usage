@@ -2,13 +2,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test, type Page } from "../../../../desktop/node_modules/@playwright/test/index.mjs";
 import { Store } from "../../src/store";
-import { english, run, shot } from "./setup";
+import { language, run, shot } from "./setup";
 
 const web = (page: Page) => page.locator("main iframe, section iframe").filter({ visible: true }).first().contentFrame();
 const overflow = (page: Page) => web(page).locator("html").evaluate(element => element.scrollWidth - element.clientWidth);
 
-/** 自编的四十天用量，数字按固定规律变化。 */
-function prepare(home: string) {
+/** 自编的四十天用量，数字按固定规律变化。更早的一天只有没有价格的请求。 */
+function prepare(home: string, prices = true) {
   const put = (path: string, rows: object[]) => {
     mkdirSync(dirname(join(home, path)), { recursive: true });
     writeFileSync(join(home, path), rows.map(row => JSON.stringify(row)).join("\n") + "\n");
@@ -22,7 +22,9 @@ function prepare(home: string) {
       payload: { response_id: "x" + index, model: "gpt-demo", usage: { input_tokens: 80_000 * size, cached_input_tokens: 70_000 * size, output_tokens: 900 * size } } }))]);
   put(".pi/agent/sessions/-/1_p1.jsonl", [{ type: "session", id: "p1", cwd: "/demo/website" },
     ...times.filter(({ index }) => index % 3 === 0).map(({ index, at, size }) => ({ type: "message", id: "p" + index, timestamp: at,
-      message: { model: "unpriced-demo", usage: { input: 9000 * size, output: 800 * size, cacheRead: 20_000 * size, cacheWrite: 0 } } }))]);
+      message: { model: "unpriced-demo", usage: { input: 9000 * size, output: 800 * size, cacheRead: 20_000 * size, cacheWrite: 0 } } })),
+    { type: "message", id: "old", timestamp: new Date(now - 60 * 86_400_000).toISOString(), message: { model: "unpriced-demo", usage: { input: 9000, output: 800, cacheRead: 0, cacheWrite: 0 } } }]);
+  if (!prices) return;
   const data = join(home, "plugin-data/usage");
   mkdirSync(data, { recursive: true });
   const store = new Store(join(data, "usage.db"));
@@ -47,11 +49,24 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     await shot(page, "usage-cost");
     await frame.locator(".column").last().hover();
     await expect(frame.locator(".tooltip")).toContainText("估算费用");
+    // 有价格的只是一部分时说明金额不完整。
+    await expect(frame.locator(".tooltip-row").filter({ hasText: "Pi" })).toContainText("没有价格");
+    await expect(frame.locator(".tooltip")).toContainText("1 次请求没有价格，未计入");
+    await expect(frame.locator(".column").last()).toHaveAccessibleName(/\$[\d.]+ 1 次请求没有价格/);
     // 各段填满整根柱子。
     const [bar, top] = await Promise.all([".bar", ".segment"].map(part => frame.locator(".column").last().locator(part).first().boundingBox()));
     expect(top!.y).toBeCloseTo(bar!.y, 0);
     expect(await frame.locator(".column").last().locator(".bar").evaluate(bar => bar.getBoundingClientRect().bottom - bar.lastElementChild!.getBoundingClientRect().bottom)).toBeLessThan(1);
     await shot(page, "usage-hover");
+
+    // 当天的请求都没有价格时不写成 $0.00，没有请求的日子才是 0。
+    await frame.getByRole("button", { name: "全部", exact: true }).click();
+    await expect(frame.locator(".column").first()).toHaveAccessibleName(/没有价格$/);
+    await expect(frame.locator(".column").nth(1)).toHaveAccessibleName(/\$0\.00$/);
+    await frame.locator(".column").first().hover();
+    await expect(frame.locator(".tooltip-total")).toContainText("没有价格");
+    await shot(page, "usage-unpriced-day");
+    await frame.getByRole("button", { name: "30 天" }).click();
 
     // 在 Tenon 里打开过的会话按 Tenon 的项目算。
     await frame.getByRole("button", { name: "在 Tenon 里" }).click();
@@ -60,17 +75,34 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     await frame.getByRole("button", { name: "全部来源" }).click();
 
     await frame.getByRole("button", { name: "模型", exact: true }).click();
+    // 切换深浅不重画，悬停和滚动都不受影响。
+    await frame.locator(".chart").evaluate(element => { element.dataset.kept = "yes"; });
     await page.evaluate(() => window.tenon!.setTheme({ appearance: "dark" }));
     await expect(frame.locator("html")).toHaveAttribute("data-appearance", "dark");
+    await expect(frame.locator(".chart")).toHaveAttribute("data-kept", "yes");
     await shot(page, "usage-dark");
     await page.evaluate(() => window.tenon!.setTheme({ appearance: "light" }));
-    await english(page);
+    await language(page, "English");
     if (!await frame.getByText("Estimated cost").isVisible()) await page.getByRole("button", { name: "Usage", exact: true }).click();
     await expect(web(page).getByText("Estimated cost")).toBeVisible();
+    for (const name of ["30 days", "Cost", "Model"]) await expect(web(page).getByRole("button", { name, exact: true })).toHaveAttribute("aria-pressed", "true");
     await shot(page, "usage-en");
     expect(await overflow(page)).toBe(0);
     await page.setViewportSize({ width: 720, height: 800 });
     expect(await overflow(page)).toBe(0);
     await shot(page, "usage-narrow-en");
+  });
+});
+
+test("没有价格数据时，费用趋势只说明没有价格", async () => {
+  await run(home => prepare(home, false), { claude: "c1" }, async page => {
+    await page.getByRole("group").getByRole("button", { name: "用量", exact: true }).click();
+    const frame = web(page);
+    await expect(frame.locator(".column").first()).toBeVisible();
+    await frame.getByRole("button", { name: "费用", exact: true }).click();
+    await expect(frame.locator(".column")).toHaveCount(0);
+    await expect(frame.locator("section").first()).toContainText("没有价格");
+    await expect(frame.getByText("$")).toHaveCount(0);
+    await shot(page, "usage-no-price");
   });
 });

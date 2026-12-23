@@ -152,6 +152,35 @@ test("Tenon 的记录：本机有原始记录时不再计，没有时才用", as
   assert.deepEqual(brief(store), expected);
 });
 
+test("Tenon 的记录：同一会话里本机还没读到的请求要补上，读到后不重复", async () => {
+  const { put, store } = setup();
+  const row = (id: string, second: number, input: number) => {
+    const line = claude(id, second, 30);
+    line.message.usage.input_tokens = input;
+    return line;
+  };
+  const tenon = (second: number, inputTokens: number) => record("claude", "c1", second,
+    // 输出量和模型两边不一定都有。
+    { runId: "run" + second, request: { at: stamp(second), inputTokens, cacheReadTokens: 10, cacheWriteTokens: 5 } });
+  // 第一条比本机记录早，第二条略晚，都是同一次请求。第三条只有 Tenon 有。
+  const records = [tenon(1, 2), tenon(26, 3), tenon(40, 4)];
+  const file = put(".claude/projects/-work/c1.jsonl", lines(row("r1", 3, 2), row("r2", 20, 3)));
+  await scan(store, records);
+  assert.deepEqual(rows(store).map(({ at, input, tenon }) => [at, input, tenon]), [[stamp(3), 2, 1], [stamp(20), 3, 1], [stamp(40), 4, 1]]);
+  appendFileSync(file, lines(row("r3", 41, 4)));
+  await scan(store, records);
+  assert.deepEqual(rows(store).map(({ at, input }) => [at, input]), [[stamp(3), 2], [stamp(20), 3], [stamp(41), 4]]);
+});
+
+test("Tenon 的记录：早于本机已读到的时间却对不上时不计，子 agent 的进度也算", async () => {
+  const { put, store } = setup();
+  const usage = (second: number, id: string) => ({ type: "token_usage_record", ordinal: 9, timestamp: at(second), payload: { response_id: id, model: "gpt-demo", usage: { input_tokens: 50, output_tokens: 7 } } });
+  put(".codex/sessions/main.jsonl", lines({ type: "session_meta", payload: { id: "main", session_id: "main" } }, usage(1, "a")));
+  put(".codex/sessions/child.jsonl", lines({ type: "session_meta", payload: { id: "child", session_id: "main", parent_thread_id: "main" } }, usage(30, "b")));
+  await scan(store, [record("codex", "main", 20), record("codex", "main", 31, { runId: "x" }), record("codex", "main", 50, { runId: "y" })]);
+  assert.deepEqual(rows(store).map(({ at }) => at), [stamp(1), stamp(30), stamp(50)]);
+});
+
 test("只重读变过的文件，原文件清理后结果还在", async () => {
   const { put, store } = setup();
   const first = put(".claude/projects/-work/c1.jsonl", lines(claude("r1", 1, 30)));
@@ -176,6 +205,40 @@ test("取消后已读完的有效，下次接着读", async () => {
   store.saveFile = save;
   await scanner.run();
   assert.deepEqual([rows(store).length, scanner.status.total], [5, 4]);
+});
+
+test("重新扫描时取消或出错，仍是上一次的完整结果，之后能读全", async () => {
+  const { put, store } = setup();
+  put(".claude/projects/-work/c1.jsonl", lines(claude("r1", 1, 30)));
+  await scan(store);
+  const before = brief(store);
+  for (const index of [2, 3]) put(`.claude/projects/-work/c${index}.jsonl`, lines(claude("r" + index, index, 1, "c" + index)));
+  const page = { type: "UsageRequestPage", requests: [record("claude", "far", 5)] };
+  let fail = false;
+  const scanner: Scanner = new Scanner(store, async () => {
+    if (fail) throw new Error("offline");
+    return page;
+  }, ({ done }) => { if (cancel && done) scanner.cancel(); });
+  let cancel = true;
+  const { at } = scanner.status;
+  // 每读完一个文件都会取时间，跳着走就会逐个报告进度。
+  const { now } = Date;
+  let clock = now();
+  Date.now = () => clock += 1000;
+  try {
+    await scanner.run();
+  } finally {
+    Date.now = now;
+  }
+  assert.deepEqual([scanner.status.done, scanner.status.stopped, scanner.status.at], [1, true, at]);
+  assert.deepEqual(brief(store), before);
+  cancel = false;
+  fail = true;
+  await assert.rejects(scanner.run());
+  assert.deepEqual([scanner.status.running, scanner.status.stopped, brief(store)], [false, true, before]);
+  fail = false;
+  await scanner.run();
+  assert.deepEqual([rows(store).length, scanner.status.stopped], [4, undefined]);
 });
 
 const row = (fields: Partial<Row> = {}): Row => ({
@@ -210,7 +273,8 @@ test("汇总：按本地日期分天，没有价格的单独计数，来源可�
   assert.equal(since(query, now), new Date(2026, 11, 14).getTime());
   const report = summarize(query, all, price, now);
   assert.deepEqual([report.unit, report.buckets.length], ["day", 7]);
-  assert.deepEqual(report.buckets.slice(-2).map(({ harnesses }) => harnesses), [{ claude: { tokens: 1e6, cost: 2 } }, { grok: { tokens: 1e6, cost: 0 } }]);
+  assert.deepEqual(report.buckets.slice(-2).map(({ harnesses }) => harnesses), [
+    { claude: { tokens: 1e6, requests: 1, cost: 2, unpriced: 0 } }, { grok: { tokens: 1e6, requests: 3, cost: 0, unpriced: 3 } }]);
   assert.deepEqual([report.totals.requests, report.totals.cost, report.totals.unpriced], [4, 2, 3]);
   assert.deepEqual(report.groups.project.rows.map(({ key }) => key).sort(), ["", "/work"]);
   assert.equal(summarize({ range: "7d", origin: "tenon" }, all, price, now).totals.requests, 1);

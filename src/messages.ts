@@ -25,8 +25,8 @@ export interface Group extends Totals { key: string }
 export interface Bucket {
   /** 这一段开始的本地时间。 */
   at: number;
-  /** 按助手分的 token 数和费用。 */
-  harnesses: Record<string, { tokens: number; cost: number }>;
+  /** 按助手分。费用只含有价格的请求。 */
+  harnesses: Record<string, { tokens: number } & Pick<Totals, "requests" | "cost" | "unpriced">>;
 }
 
 export interface Report {
@@ -45,6 +45,6 @@ export type ToProcess =
 
 export type ToPage =
   | { type: "report"; report: Report }
-  /** at 是上次完整扫描结束的时间。failed 是没能读取的文件数。 */
-  | { type: "scan"; running: boolean; done: number; total: number; failed: number; at?: number }
+  /** at 是上次完整扫描结束的时间。stopped 表示最近一次没有扫完。failed 是没能读取的文件数。 */
+  | { type: "scan"; running: boolean; done: number; total: number; failed: number; at?: number; stopped?: true }
   | { type: "prices"; updating: boolean; at?: number; failed?: true };

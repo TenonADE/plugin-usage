@@ -1,9 +1,9 @@
 // 界面文字。
-import type { Origin, Range } from "../messages.ts";
+import type { Origin, Range, Totals } from "../messages.ts";
 
 const zh = {
   requestCount: " 次请求", scanning: "正在读取本机记录", scanningTenon: "正在读取 Tenon 的记录", cancel: "取消", refresh: "重新扫描", updated: "更新于 ",
-  cancelled: "扫描没有完成，数字可能偏少。", failedFiles: "个文件没能读取", tokens: "Token", cost: "费用", metric: "趋势图显示",
+  cancelled: "扫描没有完成，数字可能偏少。", kept: "这次扫描没有完成，显示的是上次的结果。", failedFiles: "个文件没能读取", tokens: "Token", cost: "费用", metric: "趋势图显示",
   total: "全部 token", requests: "请求", input: "输入", cacheRead: "缓存命中", cacheWrite: "写入缓存", output: "输出", hitRate: "命中率 ",
   estimate: "估算费用", noPrice: "没有价格", partial: "次请求没有价格，未计入",
   costNote: "费用按模型的公开价格估算。助手自己给出费用时用它的数字。使用订阅时并不会按这个金额付费。",
@@ -16,7 +16,7 @@ const zh = {
 };
 const en: Record<keyof typeof zh, string> = {
   requestCount: " requests", scanning: "Reading records on this computer", scanningTenon: "Reading Tenon's records", cancel: "Cancel", refresh: "Scan again", updated: "Updated ",
-  cancelled: "The scan didn't finish, so numbers may be low.", failedFiles: "files couldn't be read", tokens: "Tokens", cost: "Cost", metric: "Chart shows",
+  cancelled: "The scan didn't finish, so numbers may be low.", kept: "This scan didn't finish. Showing the previous results.", failedFiles: "files couldn't be read", tokens: "Tokens", cost: "Cost", metric: "Chart shows",
   total: "Total tokens", requests: "Requests", input: "Input", cacheRead: "Cache read", cacheWrite: "Cache write", output: "Output", hitRate: "Hit rate ",
   estimate: "Estimated cost", noPrice: "No price", partial: "requests have no price and aren't included",
   costNote: "Cost is estimated from public model prices, or taken from the assistant when it reports one. With a subscription, this isn't what you pay.",
@@ -49,5 +49,9 @@ export const count = (value: number) => value.toLocaleString(language());
 export const compact = (value: number) => value.toLocaleString(language(), { notation: "compact", maximumFractionDigits: 1 });
 export const money = (value: number) => value > 0 && value < 0.01 ? "<$0.01"
   : "$" + value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+type Cost = Pick<Totals, "requests" | "cost" | "unpriced">;
+export const costText = ({ cost, unpriced, requests }: Cost) => requests && unpriced === requests ? t("noPrice") : money(cost);
+/** 只有一部分请求有价格时，说明金额不完整。 */
+export const costNote = ({ unpriced, requests }: Cost) => unpriced && unpriced < requests ? `${count(unpriced)} ${t("partial")}` : "";
 export const percent = (value: number) => value.toLocaleString(language(), { style: "percent", maximumFractionDigits: 0 });
 export const date = (at: number, options: Intl.DateTimeFormatOptions) => new Date(at).toLocaleString(language(), { hour12: false, ...options });
