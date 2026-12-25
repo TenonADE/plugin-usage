@@ -7,7 +7,7 @@ import { Sources } from "./sources.ts";
 import { ORIGINS, RANGES, type Group, type Query, type Report, type ToPage, type Totals, type ToProcess } from "../messages.ts";
 import { chart, swatch, type Metric } from "./chart.ts";
 import { h, icon } from "./dom.ts";
-import { compact, costNote, costText, count, date, harnessName, originName, percent, rangeName, t } from "./text.ts";
+import { compact, costNote, costText, count, date, harnessName, originName, percent, rangeName, scopeText, t } from "./text.ts";
 
 type Scan = Extract<ToPage, { type: "scan" }>;
 type Prices = Extract<ToPage, { type: "prices" }>;
@@ -160,7 +160,7 @@ function render() {
     return content.replaceChildren(h("p", { class: "empty" }, report.query.range === "all" && view.origin === "all" ? t("emptyFirst") : t("empty")));
   }
   const trend = { hour: "trendHour", day: "trendDay", week: "trendWeek" } as const;
-  content.replaceChildren(stats(report.totals),
+  content.replaceChildren(h("p", { class: "scope" }, scopeText(report.query)), stats(report.totals),
     h("section", {}, h("div", { class: "section-head" }, h("h2", {}, t(trend[report.unit])),
       choices(t("metric"), ["tokens", "cost"] as const, view.metric, t, metric => change({ metric }))), chart(report, view.metric)),
     h("section", {}, choices("", DIMENSIONS, view.dimension, t, dimension => change({ dimension })), table(report, view.dimension)),

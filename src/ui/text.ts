@@ -7,6 +7,7 @@ const zh = {
   total: "全部 token", requests: "请求", input: "输入", cacheRead: "缓存命中", cacheWrite: "写入缓存", output: "输出", hitRate: "命中率 ",
   estimate: "估算费用", noPrice: "没有价格", partial: "次请求没有价格，未计入",
   costNote: "费用按模型的公开价格估算。助手自己给出费用时用它的数字。使用订阅时并不会按这个金额付费。",
+  scope: "{range}，{origin}。费用是估算，不是账单。",
   priceNone: "还没有价格数据。", priceAt: "价格更新于 ", priceUpdate: "更新价格", priceUpdating: "正在更新…", priceFailed: "更新失败，请检查网络后再试。",
   priceSource: "点击后从 models.dev 下载公开价格，不会上传任何内容。",
   trendHour: "每小时", trendDay: "每天", trendWeek: "每周", harness: "助手", model: "模型", project: "项目", unknownModel: "未知模型", noProject: "没有项目",
@@ -22,6 +23,7 @@ const en: Record<keyof typeof zh, string> = {
   total: "Total tokens", requests: "Requests", input: "Input", cacheRead: "Cache read", cacheWrite: "Cache write", output: "Output", hitRate: "Hit rate ",
   estimate: "Estimated cost", noPrice: "No price", partial: "requests have no price and aren't included",
   costNote: "Cost is estimated from public model prices, or taken from the assistant when it reports one. With a subscription, this isn't what you pay.",
+  scope: "{range}, {origin}. Cost is an estimate, not a bill.",
   priceNone: "No price data yet.", priceAt: "Prices updated ", priceUpdate: "Update prices", priceUpdating: "Updating…", priceFailed: "Couldn't update. Check your connection and try again.",
   priceSource: "Downloads public prices from models.dev when clicked. Nothing is uploaded.",
   trendHour: "Hourly", trendDay: "Daily", trendWeek: "Weekly", harness: "Assistant", model: "Model", project: "Project", unknownModel: "Unknown model", noProject: "No project",
@@ -39,6 +41,14 @@ const origins: Record<"zh" | "en", Record<Origin, string>> = {
   zh: { all: "全部来源", tenon: "在 Tenon 里", outside: "Tenon 之外" },
   en: { all: "All sources", tenon: "In Tenon", outside: "Outside Tenon" },
 };
+const periods: Record<"zh" | "en", Record<Range, string>> = {
+  zh: { today: "今天", "7d": "最近 7 天", "30d": "最近 30 天", all: "全部时间" },
+  en: { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" },
+};
+const included: Record<"zh" | "en", Record<Origin, string>> = {
+  zh: { all: "包括在 Tenon 里的用量，和在 Tenon 之外直接使用助手的用量", tenon: "只算在 Tenon 里的用量", outside: "只算在 Tenon 之外直接使用助手的用量" },
+  en: { all: "including usage in Tenon and from using assistants directly outside Tenon", tenon: "usage in Tenon only", outside: "only from using assistants directly outside Tenon" },
+};
 const names: Record<string, string> = { claude: "Claude", codex: "Codex", pi: "Pi", agy: "agy", grok: "Grok" };
 
 const locale = () => window.tenonPanel.environment.locale;
@@ -49,6 +59,9 @@ export const originName = (origin: Origin) => origins[locale()][origin];
 export const harnessName = (harness: string) => names[harness] ?? harness;
 
 export const count = (value: number) => value.toLocaleString(language());
+/** 合计上方的说明：哪段时间、算了哪些用量，金额只是估算。 */
+export const scopeText = ({ range, origin }: { range: Range; origin: Origin }) =>
+  t("scope").replace("{range}", periods[locale()][range]).replace("{origin}", included[locale()][origin]);
 /** 中文用万和亿，英文用 K、M、B。 */
 export const compact = (value: number) => value.toLocaleString(language(), { notation: "compact", maximumFractionDigits: 1 });
 export const money = (value: number) => value > 0 && value < 0.01 ? "<$0.01"

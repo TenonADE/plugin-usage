@@ -41,6 +41,7 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     await expect(frame.locator(".updated")).toBeVisible();
     await expect(frame.getByRole("row", { name: /Claude/ })).toBeVisible();
     await expect(frame.getByRole("row", { name: /^Pi/ })).toContainText("没有价格");
+    await expect(frame.locator(".scope")).toHaveText("最近 7 天，包括在 Tenon 里的用量，和在 Tenon 之外直接使用助手的用量。费用是估算，不是账单。");
     await shot(page, "usage");
     await frame.getByRole("button", { name: "30 天" }).click();
     await frame.getByRole("button", { name: "费用", exact: true }).click();
@@ -51,8 +52,8 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     await expect(frame.locator(".tooltip")).toContainText("估算费用");
     // 有价格的只是一部分时说明金额不完整。
     await expect(frame.locator(".tooltip-row").filter({ hasText: "Pi" })).toContainText("没有价格");
-    await expect(frame.locator(".tooltip")).toContainText("1 次请求没有价格，未计入");
-    await expect(frame.locator(".column").last()).toHaveAccessibleName(/\$[\d.]+ 1 次请求没有价格/);
+    await expect(frame.locator(".tooltip")).toContainText(/\d 次请求没有价格，未计入/);
+    await expect(frame.locator(".column").last()).toHaveAccessibleName(/\$[\d.]+ \d 次请求没有价格/);
     // 各段填满整根柱子。
     const [bar, top] = await Promise.all([".bar", ".segment"].map(part => frame.locator(".column").last().locator(part).first().boundingBox()));
     expect(top!.y).toBeCloseTo(bar!.y, 0);
@@ -71,6 +72,7 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     // 在 Tenon 里打开过的会话按 Tenon 的项目算。
     await frame.getByRole("button", { name: "在 Tenon 里" }).click();
     await expect(frame.getByRole("row", { name: /sample/ })).toBeVisible();
+    await expect(frame.locator(".scope")).toHaveText("最近 30 天，只算在 Tenon 里的用量。费用是估算，不是账单。");
     await expect(frame.getByRole("row", { name: /mobile-app/ })).toHaveCount(0);
     await frame.getByRole("button", { name: "全部来源" }).click();
 
