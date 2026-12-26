@@ -57,7 +57,8 @@ export async function run(prepare: (home: string) => void, sessions: Record<stri
 /** 切换语言后按 Esc 回到原来的界面。 */
 export async function language(page: Page, name: "中文" | "English") {
   await page.getByRole("button", { name: /^(设置|Settings)$/ }).click();
-  await page.locator("select").filter({ hasText: "English" }).selectOption({ label: name });
+  await page.getByRole("combobox", { name: /^(语言|Language)$/ }).click();
+  await page.locator('[data-open] [role="listbox"]').getByRole("option", { name, exact: true }).click();
   await page.getByRole("heading", { name: name === "中文" ? "设置" : "Settings", level: 2 }).waitFor();
   await page.keyboard.press("Escape");
 }
