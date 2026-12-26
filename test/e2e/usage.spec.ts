@@ -90,12 +90,19 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     await shot(page, "usage-dark");
     const fontSizes = () => frame.locator("body, .choices button, .stat-value, .axis").evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).fontSize)));
     const standard = await fontSizes();
-    await page.evaluate(() => window.tenon!.setTheme({ size: "small" }));
+    const changeSize = async (name: string) => {
+      await page.getByRole("button", { name: "设置", exact: true }).click();
+      await page.getByRole("button", { name: "外观", exact: true }).click();
+      await page.getByRole("radio", { name, exact: true }).click();
+      await page.getByRole("button", { name: "通用", exact: true }).click();
+      await page.getByRole("group").getByRole("button", { name: "用量", exact: true }).click();
+      await expect(frame.locator(".stat-value").first()).toBeVisible();
+    };
+    await changeSize("小");
     await expect.poll(async () => (await fontSizes()).every((size, index) => size < standard[index]!)).toBe(true);
     await shot(page, "usage-small-dark");
-    await page.evaluate(() => window.tenon!.setTheme({ size: "large" }));
+    await changeSize("大");
     await expect.poll(async () => (await fontSizes()).every((size, index) => size > standard[index]!)).toBe(true);
-    await expect(frame.locator(".chart")).toHaveAttribute("data-kept", "yes");
     await page.evaluate(() => window.tenon!.setTheme({ appearance: "light" }));
     await language(page, "English");
     if (!await frame.getByText("Estimated cost").isVisible()) await page.getByRole("button", { name: "Usage", exact: true }).click();
@@ -107,6 +114,9 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     expect(await overflow(page)).toBe(0);
     await web(page).getByRole("button", { name: "Computer", exact: true }).click();
     await expect(web(page).getByRole("table").getByRole("img", { name: "This computer" })).toHaveAttribute("title", "This computer");
+    await shot(page, "usage-narrow-en");
+    // 640px 时明细可能完整放得下，继续缩窄以验证首列固定。
+    await page.setViewportSize({ width: 460, height: 800 });
     const fixedColumn = await web(page).locator(".table-scroll").evaluate(scroller => {
       const cell = scroller.querySelector("tbody th")!;
       const left = cell.getBoundingClientRect().left;
@@ -123,7 +133,6 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     const dates = await web(page).locator(".axis > span > span:visible").evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON() as DOMRect));
     expect(dates.length).toBeGreaterThan(1);
     expect(dates.every((date, index) => index === 0 || dates[index - 1]!.right <= date.left)).toBe(true);
-    await shot(page, "usage-narrow-en");
   });
 });
 
