@@ -27,7 +27,7 @@ export class Sources {
     this.changed = changed;
   }
 
-  sync(hosts: PanelHost[], since: number) {
+  sync(hosts: PanelHost[], since: number, refresh = true) {
     this.list = hosts.map(host => {
       const current = this.list.find(s => s.host.channel !== undefined && s.host.channel === host.channel);
       if (current) {
@@ -35,7 +35,7 @@ export class Sources {
         return current;
       }
       const source = { host };
-      this.query(source, since, true);
+      this.query(source, since, refresh);
       return source;
     });
     if (!this.list.some(s => s.pending)) this.switching = false;
@@ -50,7 +50,7 @@ export class Sources {
     source.since = since;
     if (revision === undefined) delete source.revision;
     Object.assign(source, { id, pending: [], failed: false });
-    if (!refresh) this.switching = true;
+    if (!refresh && source.rows) this.switching = true;
     void this.send({ type: "query", id, since, refresh, ...(revision !== undefined && { revision }) }, channel)
       .catch(() => this.receive({ type: "error", id }, channel));
   }

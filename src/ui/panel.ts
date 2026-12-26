@@ -41,8 +41,10 @@ const busy = () => sources.list.some(s => s.pending);
 const scan = () => !automatic && sources.list.some(s => s.scan?.running);
 const included = () => hosts.filter(host => !excluded.has(host.id));
 
+const overview = () => visible && document.visibilityState === "visible" && !detail;
+
 function schedule() {
-  const active = visible && intersecting && document.visibilityState === "visible" && !detail &&
+  const active = overview() && intersecting &&
     view.interval && !busy() && sources.list.some(s => s.host.channel !== undefined);
   if (!active) {
     clearTimeout(timer);
@@ -113,8 +115,10 @@ function render(keep: boolean, calculate = true) {
   const x = keep ? content.querySelector(".hm-wrap")?.scrollLeft : undefined;
   const table = keep ? content.querySelector(".table-scroll")?.scrollLeft : undefined;
   const focus = document.activeElement instanceof HTMLElement && content.contains(document.activeElement) ? document.activeElement.dataset : undefined;
-  if (calculate && !sources.switching) {
-    report = summarize(view, merge(sources.snapshots(), from), pricer(prices?.prices ?? {}), Date.now());
+  if (calculate) {
+    // 历史还在传输时保留旧的日期范围，但勾选电脑和筛选必须立即生效。
+    const query = sources.switching ? { ...report.query, filters: view.filters, origin: view.origin } : view;
+    report = summarize(query, merge(sources.snapshots(), from), pricer(prices?.prices ?? {}), Date.now());
   }
   const d = dashboard();
   renderStatus();
@@ -152,7 +156,7 @@ function sync() {
     delete filters.host;
     view = { ...view, filters };
   }
-  sources.sync(selected, from);
+  sources.sync(selected, from, overview());
   render(true);
 }
 
@@ -166,7 +170,8 @@ function change(patch: Partial<View>, keep = false) {
     from = start;
     for (const source of sources.list) sources.query(source, from, false);
   }
-  render(keep, deferred || patch.metric === undefined && patch.dimension === undefined);
+  const newRange = patch.range !== undefined && !sources.switching;
+  render(keep, deferred || newRange || patch.origin !== undefined || patch.filters !== undefined);
 }
 
 function drill(start: number, end = start) {
@@ -184,7 +189,7 @@ function goBack() {
   }
   const last = back.pop();
   if (last) {
-    change(last.view);
+    change({ ...last.view, interval: view.interval });
     scroll.scrollTop = last.top;
   } else if (mobile) window.dispatchEvent(new Event("usage-close"));
 }
@@ -238,9 +243,7 @@ document.addEventListener("click", event => {
       for (const s of sources.list) {
         if (s.scan?.running && (!value || s.host.channel === i)) void send({ type: "cancel" }, s.host.channel).catch(() => notify(t("failed")));
       }
-      clearTimeout(timer);
-      timer = undefined;
-      return change({ interval: 0 }, true);
+      return;
     case "interval":
       clearTimeout(timer);
       timer = undefined;
@@ -327,7 +330,7 @@ async function start() {
     hosts = next;
     // 主题改变也会收到新的主机图标，此时不重建图表和交互。
     if (same) {
-      sources.sync(included(), from);
+      sources.sync(included(), from, overview());
       renderStatus();
       for (const el of document.querySelectorAll<HTMLElement>("[data-computer]")) {
         const h = hosts.find(v => v.id === el.dataset.computer);

@@ -1,4 +1,5 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, closeSync, constants, mkdirSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test, type Page } from "../../../../desktop/node_modules/@playwright/test/index.mjs";
 import { Store } from "../../src/store";
@@ -79,7 +80,12 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
     await frame.locator(".cache-go").click();
     await expect(frame.locator(".column")).toHaveCount(24);
     await shot(page, "usage-day");
+    await frame.locator(".refresh-trigger").click();
+    await button("不刷新").click();
     await button("返回").click();
+    await expect(frame.locator(".refresh-trigger")).toHaveText("不刷新");
+    await expect(button("7 天")).toHaveAttribute("aria-pressed", "true");
+    await expect(frame.getByRole("heading", { name: "每日用量" })).toBeVisible();
     await expect(frame.locator(".column")).toHaveCount(7);
     await button("30 天").click();
     await button("费用").click();
@@ -200,14 +206,31 @@ test("仅总览自动刷新，不刷新时可手动刷新，返回仍保留设�
     const total = frame.locator(".metric.requests .metric-val");
     const count = async () => Number((await total.innerText()).replaceAll(",", ""));
     const before = await count();
-    const append = (id: number) => appendFileSync(join(home, ".claude/projects/-demo/c1.jsonl"), JSON.stringify({
-      type: "assistant", requestId: "new-" + id, sessionId: "c1", cwd: "/demo/website", timestamp: new Date().toISOString(),
+    // 单独的原生会话，避免新记录替换同会话中尚未落盘的 Tenon 补录。
+    const append = (id: number) => appendFileSync(join(home, ".claude/projects/-demo/new.jsonl"), JSON.stringify({
+      type: "assistant", requestId: "new-" + id, sessionId: "new", cwd: "/demo/website", timestamp: new Date().toISOString(),
       message: { model: "claude-opus-demo", usage: { input_tokens: 1700, output_tokens: 200 } },
     }) + "\n");
     await expect(trigger).toHaveText("5 秒");
+    await page.setViewportSize({ width: 1280, height: 920 });
     await trigger.click();
     await expect(frame.locator(".pop-interval .option")).toHaveText(["3 秒", "5 秒", "10 秒", "30 秒", "不刷新"]);
     await shot(page, "usage-refresh");
+    await trigger.click();
+    // 暂时阻塞一个自编记录的读取，保证取消发生在扫描进行中。
+    const pipe = join(home, ".claude/projects/-demo/slow.jsonl");
+    execFileSync("mkfifo", [pipe]);
+    const writer = openSync(pipe, constants.O_RDWR | constants.O_NONBLOCK);
+    try {
+      await frame.getByRole("button", { name: "立即刷新" }).click();
+      await frame.locator(".scanline button").click();
+      await expect(trigger).toHaveText("5 秒");
+    } finally {
+      closeSync(writer);
+      unlinkSync(pipe);
+    }
+    await expect(frame.locator("#progress")).toContainText("扫描未完成，显示上次结果");
+    await trigger.click();
     await frame.locator(".pop-interval .option").first().click();
     await frame.locator(".week-hit").first().hover();
     append(1);

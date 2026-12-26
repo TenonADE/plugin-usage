@@ -412,6 +412,21 @@ test("切换勾选、重连和切换范围都丢弃迟到批次，断线清空�
   assert.equal(sources.snapshots().size, 0);
 });
 
+test("明细页重连只读取快照，其他电脑的已完成结果仍保留", async () => {
+  const sent: ToProcess[] = [];
+  const sources = new Sources(async m => { sent.push(m); }, () => {});
+  const a = { id: "A", channel: 1, name: "A", status: "ready" as const, icon: "" };
+  const b = { ...a, id: "B", channel: 2 };
+  sources.sync([a, b], 10);
+  await sources.receive({ type: "done", id: 1 }, 1);
+  await sources.receive({ type: "done", id: 2 }, 2);
+  sources.sync([a, { ...b, channel: 3 }], 10, false);
+  assert.deepEqual(sent.at(-1), { type: "query", id: 3, since: 10, refresh: false });
+  assert.equal(sources.switching, false);
+  await sources.receive({ type: "done", id: 3 }, 3);
+  assert.deepEqual([...sources.snapshots().keys()], ["A", "B"]);
+});
+
 test("跨机同一模型，按每次请求的上下文分档并保留助手自报费用", () => {
   const price = pricer({ m: { input: 1, output: 1, tiers: [{ tier: { type: "context", size: 200_000 }, input: 4, output: 4 }] } });
   const sources = new Map([["A", [row({ model: "m", input: 150_000 })]],
