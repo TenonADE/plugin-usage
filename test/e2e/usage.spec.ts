@@ -46,7 +46,11 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
       const section = frame.getByRole("region", { name: title, exact: true });
       await expect(section.getByRole("heading", { name: title })).toBeVisible();
       await expect(section.locator(".card")).toHaveCount(1);
+      await expect(section.locator(".card")).toHaveCSS("padding", "16px");
     }
+    const title = (await page.getByRole("heading", { name: "用量", exact: true }).boundingBox())!;
+    const overview = (await frame.locator(".stats").boundingBox())!;
+    expect(Math.abs(overview.x - title.x)).toBeLessThanOrEqual(1);
     await shot(page, "usage");
     await frame.getByRole("button", { name: "30 天" }).click();
     await frame.getByRole("button", { name: "费用", exact: true }).click();
