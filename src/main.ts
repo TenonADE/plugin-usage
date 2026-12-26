@@ -51,11 +51,15 @@ const priceStatus = (failed = false): ToPage => ({ type: "prices", updating, ...
 async function sendRows(streamId: string, query: Query) {
   const { id, since } = query;
   try {
-    for (const data of batches(store.rows(since))) {
+    const revision = store.revision;
+    const changed = store.changesSince(query.revision);
+    if (changed === Infinity) return void await push(streamId, { type: "done", id, revision });
+    const from = Math.max(since, changed);
+    for (const data of batches(store.rows(from))) {
       await push(streamId, { type: "batch", id, data });
       if (pages.get(streamId) !== query) return;
     }
-    await push(streamId, { type: "done", id });
+    await push(streamId, { type: "done", id, revision, ...(from > since && { replaceFrom: from }) });
   } catch {
     if (pages.get(streamId) === query) await push(streamId, { type: "error", id }).catch(() => {});
   }

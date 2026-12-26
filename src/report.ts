@@ -1,89 +1,147 @@
-// 按时间、助手、模型和项目汇总。
-import type { Bucket, Group, Query, Report, Totals } from "./messages.ts";
+// 按查看设备的本地日历分桶。历史、对比期和所选范围共享同一份去重、计价后的记录。
+import { DIMENSIONS, type Bucket, type Dimension, type Group, type Query, type Report, type Totals } from "./messages.ts";
 import type { Row } from "./merge.ts";
+import { MATCH_MS } from "./merge.ts";
 
-/** 每种分组最多列出这么多行，其余只报数量。 */
-const ROWS = 100;
-/** 超过这么多天时按周画，否则柱子太细。 */
-const DAYS = 92;
-
-/** 所有时区的零点都落在一刻钟上，先按它归并再分到各天。 */
-const QUARTER = 900_000;
-
-const empty = (): Totals => ({ requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, cost: 0, unpriced: 0 });
+export const empty = (): Totals => ({ requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, cost: 0, unpriced: 0 });
 export const tokensOf = ({ input, cacheRead, cacheWrite, output }: Pick<Totals, "input" | "cacheRead" | "cacheWrite" | "output">) =>
   input + cacheRead + cacheWrite + output;
-
-/** 用本地日期推进，夏令时切换的那天不会错位。 */
-const midnight = (at: number, days = 0) => {
-  const date = new Date(at);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days).getTime();
+export const hitRate = ({ input, cacheRead, cacheWrite }: Totals) => {
+  const sent = input + cacheRead + cacheWrite;
+  return sent ? cacheRead / sent : undefined;
 };
 
-export function since({ range }: Query, now: number) {
-  return range === "all" ? 0 : midnight(now, range === "today" ? 0 : range === "7d" ? -6 : -29);
+export function add(total: Totals, item: Totals) {
+  total.requests += item.requests;
+  total.input += item.input;
+  total.cacheRead += item.cacheRead;
+  total.cacheWrite += item.cacheWrite;
+  total.output += item.output;
+  total.cost += item.cost;
+  total.unpriced += item.unpriced;
+  return total;
+}
+export const sum = (items: Totals[]) => items.reduce(add, empty());
+
+export function midnight(at: number, days = 0) {
+  const date = new Date(at);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days).getTime();
+}
+const span = (first: number, last: number) => Math.round((last - first) / 86_400_000) + 1;
+const lengths = { today: 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365 };
+export function since({ range, start }: Query, now: number) {
+  if (range === "all") return 0;
+  return range === "custom" ? midnight(start ?? now) : midnight(now, 1 - lengths[range]);
+}
+function bounds(query: Query, now: number) {
+  const last = midnight(query.range === "custom" ? query.end ?? now : now);
+  const first = Math.min(since(query, now), last);
+  return { first, last, previousStart: first ? midnight(first, -span(first, last)) : 0 };
+}
+export function historyStart(query: Query, now: number) {
+  return Math.max(0, Math.min(midnight(now, -364), bounds(query, now).previousStart) - MATCH_MS);
+}
+
+function bucket(at: number, end = at): Bucket {
+  return { at, end, ...empty(), harnesses: {} };
+}
+function stack(target: Bucket, key: string, value: Bucket["harnesses"][string]) {
+  if (!Object.prototype.hasOwnProperty.call(target.harnesses, key)) {
+    Object.defineProperty(target.harnesses, key, { value: { ...value }, enumerable: true });
+    return;
+  }
+  const part = target.harnesses[key]!;
+  part.tokens += value.tokens;
+  part.requests += value.requests;
+  part.cost += value.cost;
+  part.unpriced += value.unpriced;
+}
+
+function dimensions<T>(create: () => T): Record<Dimension, T> {
+  return { harness: create(), model: create(), host: create(), project: create() };
 }
 
 export function summarize(query: Query, rows: Iterable<Row>, priceOf: (row: Row) => number | undefined, now: number): Report {
-  const totals = empty();
-  const groups = { harness: new Map<string, Totals>(), model: new Map<string, Totals>(), project: new Map<string, Totals>(), host: new Map<string, Totals>() };
-  const quarters = new Map<number, Bucket["harnesses"]>();
+  const { first: start, last, previousStart } = bounds(query, now);
+  const until = midnight(last, 1);
+  const totals = empty(), previous = empty();
+  const groups = dimensions(() => new Map<string, Group>());
+  const options = dimensions(() => new Set<string>());
+  const daily = new Map<number, Bucket>();
+  const hours = Array.from({ length: 24 }, empty);
+  const month = midnight(now, -29);
+  const hourly: Bucket[] = [];
+  // 夏令时切换日保留真实存在的小时，活跃时段则按钟表上的小时统计。
+  if (start === last) {
+    for (let at = start; at < until; at += 3_600_000) hourly.push(bucket(at, last));
+  }
+  let first = start || last;
   for (const row of rows) {
     if (query.origin !== "all" && !!row.tenon !== (query.origin === "tenon")) continue;
-    const { harness } = row;
+    const keys = { harness: row.harness, model: row.model ?? "", host: row.host, project: row.project ?? "" };
+    let matches = true;
+    for (const name of DIMENSIONS) {
+      options[name].add(keys[name]);
+      const selected = query.filters?.[name];
+      if (selected !== undefined && selected !== keys[name]) matches = false;
+    }
+    if (!matches) continue;
     const cost = priceOf(row);
-    for (const [name, key] of [["harness", harness], ["model", row.model ?? ""], ["project", row.project ?? ""], ["host", row.host]] as const) {
+    const { input, cacheRead, cacheWrite, output, calls, at } = row;
+    const value = { input, cacheRead, cacheWrite, output, requests: calls, cost: cost ?? 0, unpriced: cost === undefined ? calls : 0 };
+    const day = midnight(at);
+    let current = daily.get(day);
+    if (!current) daily.set(day, current = bucket(day));
+    add(current, value);
+    if (day >= month && day <= now) add(hours[new Date(at).getHours()]!, value);
+    if (at < start || at >= until) {
+      if (at < start && at >= previousStart) add(previous, value);
+      continue;
+    }
+    if (!start) first = Math.min(first, day);
+    add(totals, value);
+    for (const name of DIMENSIONS) {
+      const key = keys[name];
       let group = groups[name].get(key);
-      if (!group) groups[name].set(key, group = empty());
-      add(group, row, cost);
+      if (!group) groups[name].set(key, group = { ...empty(), key });
+      add(group, value);
     }
-    add(totals, row, cost);
-    const quarter = Math.floor(row.at / QUARTER) * QUARTER;
-    let bucket = quarters.get(quarter);
-    if (!bucket) quarters.set(quarter, bucket = {});
-    const value = bucket[harness] ??= { tokens: 0, requests: 0, cost: 0, unpriced: 0 };
-    value.tokens += tokensOf(row);
-    addCost(value, row, cost);
+    if (hourly.length) {
+      current = hourly[Math.floor((at - start) / 3_600_000)]!;
+      add(current, value);
+    }
+    stack(current, row.harness, { tokens: tokensOf(value), requests: calls, cost: value.cost, unpriced: value.unpriced });
   }
-  const top = (map: Map<string, Totals>) => {
-    const all: Group[] = [...map].map(([key, value]) => ({ key, ...value })).sort((a, b) => tokensOf(b) - tokensOf(a));
-    return { rows: all.slice(0, ROWS), rest: Math.max(0, all.length - ROWS) };
+
+  const days = span(first, last);
+  const unit = hourly.length ? "hour" : days > 92 ? "week" : "day";
+  const buckets = hourly;
+  if (!hourly.length) {
+    for (let at = first; at <= last; at = midnight(at, 1)) {
+      if (unit === "day") buckets.push(daily.get(at) ?? bucket(at));
+      else {
+        const tail = buckets[buckets.length - 1];
+        const week = tail && at <= tail.end ? tail : bucket(at, Math.min(last, midnight(at, 6)));
+        if (week !== tail) buckets.push(week);
+        const item = daily.get(at);
+        if (item) {
+          add(week, item);
+          for (const [name, value] of Object.entries(item.harnesses)) stack(week, name, value);
+        }
+      }
+    }
+  }
+  const history = Array.from({ length: 365 }, (_, i) => {
+    const at = midnight(now, i - 364);
+    return daily.get(at) ?? { at, ...empty() };
+  });
+  const report: Report = {
+    query, first, last, days, totals, previous, unit, buckets, hours, history,
+    groups: dimensions(() => ({ rows: [] })), options: dimensions(() => []),
   };
-  return { query, totals, ...bucketize(query, quarters, now), groups: { harness: top(groups.harness), model: top(groups.model), project: top(groups.project), host: top(groups.host) } };
-}
-
-function add(target: Totals, row: Row, cost: number | undefined) {
-  addCost(target, row, cost);
-  target.input += row.input;
-  target.cacheRead += row.cacheRead;
-  target.cacheWrite += row.cacheWrite;
-  target.output += row.output;
-}
-
-function addCost(target: Pick<Totals, "requests" | "cost" | "unpriced">, row: Row, cost: number | undefined) {
-  target.requests += row.calls;
-  if (cost === undefined) target.unpriced += row.calls;
-  else target.cost += cost;
-}
-
-function bucketize(query: Query, quarters: Map<number, Bucket["harnesses"]>, now: number): Pick<Report, "unit" | "buckets"> {
-  const today = midnight(now);
-  const first = query.range === "all" ? midnight([...quarters.keys()].reduce((first, at) => Math.min(first, at), now)) : since(query, now);
-  const days = Math.round((today - first) / 86_400_000) + 1;
-  const unit = query.range === "today" ? "hour" : days > DAYS ? "week" : "day";
-  const starts: number[] = [];
-  if (unit === "hour") for (let at = today; at < midnight(now, 1); at += 3_600_000) starts.push(at);
-  else for (let at = first; at <= today; at = midnight(at, unit === "week" ? 7 : 1)) starts.push(at);
-  const buckets: Bucket[] = starts.map(at => ({ at, harnesses: {} }));
-  for (const [quarter, harnesses] of quarters) {
-    const bucket = buckets.findLast(({ at }) => at <= quarter) ?? buckets[0]!;
-    for (const [name, { tokens, requests, cost, unpriced }] of Object.entries(harnesses)) {
-      const value = bucket.harnesses[name] ??= { tokens: 0, requests: 0, cost: 0, unpriced: 0 };
-      value.tokens += tokens;
-      value.requests += requests;
-      value.cost += cost;
-      value.unpriced += unpriced;
-    }
+  for (const name of DIMENSIONS) {
+    report.groups[name].rows = [...groups[name].values()];
+    report.options[name] = [...options[name]].sort();
   }
-  return { unit, buckets };
+  return report;
 }

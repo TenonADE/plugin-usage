@@ -23,7 +23,7 @@ export function pick(data: Record<string, { models?: Record<string, { cost?: Pri
 }
 
 export async function download(): Promise<Prices> {
-  const response = await fetch(SOURCE, { signal: AbortSignal.timeout(60_000) });
+  const response = await fetch(SOURCE, { signal: AbortSignal.timeout?.(60_000), credentials: "omit" });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const prices = pick(await response.json() as Parameters<typeof pick>[0]);
   if (!Object.keys(prices).length) throw new Error("No prices found");
