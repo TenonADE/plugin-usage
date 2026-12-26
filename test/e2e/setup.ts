@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test, type ElectronApplication, type Page } from "../../../../desktop/node_modules/@playwright/test/index.mjs";
 import { launchDesktop, stop, tenon } from "../../../../desktop/e2e/desktop";
 
-const shots = "/tmp/tn-w2-usage-plugins";
+const shots = join(tmpdir(), "tn-w2-usage-plugins");
 export const shot = (page: Page, name: string) => page.screenshot({ path: join(shots, name + ".png"), scale: "css", animations: "disabled" });
 
 /** sessions 是各助手新建任务时用的原生会话 ID，tasks 是要先建好的任务。 */
