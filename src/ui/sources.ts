@@ -9,6 +9,8 @@ interface Source {
   rows?: RequestRow[];
   pending?: RequestRow[];
   id?: number;
+  revision?: number;
+  since?: number;
   failed?: boolean;
 }
 
@@ -18,9 +20,9 @@ export class Sources {
   switching = false;
   private next = 0;
   private send: (message: ToProcess, channel: number) => Promise<void>;
-  private changed: () => void;
+  private changed: (dataChanged: boolean) => void;
 
-  constructor(send: Sources["send"], changed: () => void) {
+  constructor(send: Sources["send"], changed: Sources["changed"]) {
     this.send = send;
     this.changed = changed;
   }
@@ -36,15 +38,20 @@ export class Sources {
       this.query(source, since, true);
       return source;
     });
+    if (!this.list.some(s => s.pending)) this.switching = false;
   }
 
   query(source: Source, since: number, refresh: boolean) {
     const { channel } = source.host;
     if (channel === undefined) return;
+    if (refresh && source.pending) return;
     const id = ++this.next;
+    const revision = refresh && source.rows && source.since === since ? source.revision : undefined;
+    source.since = since;
+    if (revision === undefined) delete source.revision;
     Object.assign(source, { id, pending: [], failed: false });
     if (!refresh) this.switching = true;
-    void this.send({ type: "query", id, since, refresh }, channel)
+    void this.send({ type: "query", id, since, refresh, ...(revision !== undefined && { revision }) }, channel)
       .catch(() => this.receive({ type: "error", id }, channel));
   }
 
@@ -59,10 +66,14 @@ export class Sources {
     if (message.type === "batch") {
       const pending = source.pending;
       try {
-        const bytes = Uint8Array.from(atob(message.data), char => char.charCodeAt(0));
-        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-        const rows = await new Response(stream).json() as RequestRow[];
-        pending.push(...rows);
+        // iOS 15 的 WebView 没有 DecompressionStream，由 Flutter 在本机解压。
+        if (message.plain) {
+          pending.push(...JSON.parse(message.data) as RequestRow[]);
+        } else {
+          const bytes = Uint8Array.from(atob(message.data), char => char.charCodeAt(0));
+          const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+          pending.push(...await new Response(stream).json() as RequestRow[]);
+        }
         return;
       } catch {
         if (pending !== source.pending) return;
@@ -71,13 +82,26 @@ export class Sources {
     // 切换范围期间仍保留各电脑的旧记录，取消勾选可以单独移除。
     // 第一台完整返回时一起撤下旧范围，后续只并入同一范围的结果。
     if (this.switching && message.type === "done") {
-      for (const item of this.list) delete item.rows;
+      for (const item of this.list) {
+        delete item.rows;
+        delete item.revision;
+      }
       this.switching = false;
     }
-    source.failed = message.type !== "done";
-    source.rows = source.failed ? undefined : source.pending;
+    const { pending } = source;
     delete source.pending;
-    this.changed();
+    source.failed = message.type !== "done";
+    if (message.type !== "done") {
+      if (this.switching && !this.list.some(item => item.pending)) this.switching = false;
+      return this.changed(false);
+    }
+    if (message.revision !== undefined && message.revision === source.revision) return this.changed(false);
+    const from = message.replaceFrom;
+    source.rows = from !== undefined && source.rows
+      ? source.rows.filter(row => row.at < from).concat(pending)
+      : pending;
+    source.revision = message.revision;
+    this.changed(true);
   }
 
   snapshots() {

@@ -14,11 +14,13 @@ import { decodePluginRpc } from "@tenonade/protocol/plugin-rpc";
 import type { Query, ToPage, ToProcess } from "../src/messages.ts";
 import snapshot from "../src/prices.json" with { type: "json" };
 import { pick, pricer } from "../src/prices.ts";
-import { since, summarize } from "../src/report.ts";
+import { historyStart, hitRate, midnight, since, summarize, sum, tokensOf } from "../src/report.ts";
 import { Scanner } from "../src/scanner.ts";
 import { Store } from "../src/store.ts";
 import { merge, type Row } from "../src/merge.ts";
 import { Sources } from "../src/ui/sources.ts";
+import { compact } from "../src/ui/text.ts";
+import { sortRows } from "../src/ui/breakdown.ts";
 import { batches } from "../src/batches.ts";
 
 process.env.TZ = "Asia/Kolkata";
@@ -440,4 +442,110 @@ test("切换范围时保留旧数据，断线立即移除，首台完成后不�
   assert.deepEqual([...sources.snapshots()], [["B", []]]);
   await sources.receive({ type: "done", id: 4 }, 1);
   assert.equal(sources.snapshots().get("A")?.length, 1);
+});
+
+test("近期缓存按输入加权，缺失留空，自选日期不限制近一年和近 30 天的辅助图", () => {
+  const now = new Date(2026, 0, 4, 23).getTime();
+  const at = (n: number) => midnight(now, n) + 5 * 3_600_000;
+  const query: Query = { origin: "all", range: "custom", start: at(-2), end: at(-1), filters: { host: "A", project: "/work" } };
+  const report = summarize(query, [
+    row({ at: at(-3), input: 0, output: 90 }),
+    row({ at: at(-2), input: 10, cacheRead: 80, cacheWrite: 10, output: 15 }),
+    row({ at: at(0), input: 20, cacheRead: 0 }),
+    row({ at: at(-1), host: "B" }), row({ at: at(-1), project: "/other" }),
+    row({ at: at(-40), cacheRead: 4 }),
+  ], () => undefined, now);
+  assert.equal(report.history.length, 365);
+  assert.equal(report.history[364]!.at, midnight(now));
+  assert.equal(report.previous.requests, 1);
+  assert.deepEqual(report.history.slice(-4).map(hitRate), [undefined, 0.8, undefined, 0]);
+  assert.equal(hitRate(sum(report.history.slice(-7))), 80 / 120);
+  assert.equal(tokensOf(report.totals), 115);
+  assert.equal(report.totals.unpriced, 1);
+  assert.equal(report.hours[5]!.requests, 3);
+  assert.deepEqual(report.buckets.map(b => b.requests), [1, 0]);
+  assert.equal(report.options.host.length, 2);
+  assert.equal(historyStart(query, now), midnight(now, -364) - 600_000);
+});
+
+test("一天按当地小时，90 天按日，一年按周，所有分组都保留", () => {
+  const now = new Date(2026, 10, 1, 21).getTime();
+  const items = Array.from({ length: 130 }, (_, i) => row({ at: now, project: "/p" + i, calls: 2 }));
+  const report = (range: Query["range"]) => summarize({ range, origin: "all" }, items, () => 1, now);
+  assert.equal(report("today").buckets.length, (midnight(now, 1) - midnight(now)) / 3_600_000);
+  assert.equal(report("90d").buckets.length, 90);
+  const year = report("1y");
+  assert.equal(year.buckets.length, 53);
+  assert.equal(year.groups.project.rows.length, 130);
+  assert.equal(year.buckets[52]!.harnesses.claude!.requests, 260);
+  assert.equal(year.buckets[52]!.end, midnight(now));
+  assert.deepEqual(sum(year.buckets), year.totals);
+});
+
+test("只有已提交的变化推进版本，补写输出沿用原时间，会话归类变化重新读取", async () => {
+  const { store, put } = setup();
+  put(".claude/projects/x/c.jsonl", lines(claude("c", 1, 10)));
+  await scan(store);
+  const first = store.revision;
+  await scan(store);
+  assert.equal(store.changesSince(first), Infinity);
+  assert.throws(() => store.transaction(() => {
+    store.saveTenon([record("claude", "c1", 2)]);
+    throw new Error("rollback");
+  }));
+  assert.equal(store.revision, first);
+  put(".claude/projects/x/c.jsonl", lines(claude("c", 4, 1000)));
+  await scan(store);
+  assert.equal(store.changesSince(first), stamp(1));
+  const next = store.revision;
+  await scan(store, [record("claude", "c1", 2)]);
+  assert.equal(store.changesSince(next), 0);
+  assert.equal(store.changesSince(first), 0);
+  store.close();
+});
+
+test("自动刷新不重叠、没有变化不清空、有变化只替换尾部，兼容旧版全量", async () => {
+  const sent: ToProcess[] = [], events: boolean[] = [];
+  const sources = new Sources(async m => { sent.push(m); }, (changed: boolean) => { events.push(changed); });
+  sources.sync([{ id: "A", channel: 1, name: "A", status: "ready", icon: "" }], 0);
+  const refresh = () => sources.query(sources.list[0]!, 0, true);
+  const batch = (id: number, items: Row[]) =>
+    sources.receive({ type: "batch", id, data: [...batches(items)][0]! }, 1);
+  refresh();
+  assert.equal(sent.length, 1);
+  await batch(1, [row({ at: 1 }), row({ at: 2 })]);
+  await sources.receive({ type: "done", id: 1, revision: 10 }, 1);
+  refresh();
+  assert.deepEqual(sent[1], { type: "query", id: 2, since: 0, refresh: true, revision: 10 });
+  await sources.receive({ type: "done", id: 2, revision: 10 }, 1);
+  refresh();
+  await batch(3, [row({ at: 2, output: 200 }), row({ at: 3 })]);
+  assert.equal(sources.snapshots().get("A")!.length, 2);
+  await sources.receive({ type: "done", id: 3, revision: 11, replaceFrom: 2 }, 1);
+  assert.deepEqual(sources.snapshots().get("A")!.map(r => r.output), [0, 200, 0]);
+  refresh();
+  await sources.receive({ type: "error", id: 4 }, 1);
+  assert.equal(sources.snapshots().get("A")!.length, 3);
+  refresh();
+  await sources.receive({ type: "done", id: 5 }, 1);
+  assert.deepEqual(sources.snapshots().get("A"), []);
+  assert.deepEqual(events, [true, false, true, false, true]);
+});
+
+test("中英文 Token 缩写都使用 K、M、B，进位时不显示 1,000K", () => {
+  assert.deepEqual([0, 975, 1500, 999_950, 1_240_000, 3_500_000_000].map(compact), ["0", "975", "1.5K", "1M", "1.24M", "3.5B"]);
+});
+
+test("费用及命中率排序：缺失值始终排在最后，真正的 0 仍参与排序", () => {
+  const now = stamp(1);
+  const report = summarize({ range: "today", origin: "all" }, [
+    row({ project: "free", input: 20, cost: 0 }), row({ project: "paid", cacheRead: 10, cost: 1 }),
+    row({ project: "unknown", input: 0, output: 70 }),
+  ], r => r.cost ?? undefined, now);
+  for (const key of ["cost", "hit"] as const) {
+    for (const asc of [true, false]) {
+      const sorted = sortRows(report.groups.project.rows, { key, asc }, r => r.key);
+      assert.deepEqual(sorted.map(r => r.key), asc ? ["free", "paid", "unknown"] : ["paid", "free", "unknown"]);
+    }
+  }
 });

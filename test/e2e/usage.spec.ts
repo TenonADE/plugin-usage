@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test, type Page } from "../../../../desktop/node_modules/@playwright/test/index.mjs";
 import { Store } from "../../src/store";
@@ -16,7 +16,7 @@ function prepare(home: string, prices = true) {
   const now = Date.now();
   const times = Array.from({ length: 160 }, (_, index) => ({ index, at: new Date(now - index * 6 * 3_600_000).toISOString(), size: 1 + index * 7 % 5 }));
   put(".claude/projects/-demo/c1.jsonl", times.map(({ index, at, size }) => ({ type: "assistant", requestId: "r" + index, sessionId: "c1", cwd: "/demo/website", timestamp: at,
-    message: { model: "claude-opus-demo", usage: { input_tokens: 900 * size, cache_read_input_tokens: 60_000 * size, cache_creation_input_tokens: 4000 * size, output_tokens: 1500 * size } } })));
+    message: { model: "claude-opus-demo", usage: { input_tokens: (900 + index % 6 * 530) * size, cache_read_input_tokens: (52_000 + (index % 7) * 3_000) * size, cache_creation_input_tokens: 4000 * size, output_tokens: 1500 * size } } })));
   put(".codex/sessions/x.jsonl", [{ type: "session_meta", payload: { id: "x1", cwd: "/demo/mobile-app" } },
     ...times.filter(({ index }) => index % 2).map(({ index, at, size }) => ({ type: "token_usage_record", timestamp: at,
       payload: { response_id: "x" + index, model: "gpt-demo", usage: { input_tokens: 80_000 * size, cached_input_tokens: 70_000 * size, output_tokens: 900 * size } } }))]);
@@ -34,121 +34,200 @@ function prepare(home: string, prices = true) {
   store.close();
 }
 
-test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和英文界面", async () => {
-  await run(prepare, { claude: "c1" }, async page => {
-    await page.getByRole("group").getByRole("button", { name: "用量", exact: true }).click();
-    const frame = web(page);
-    await expect(frame.locator(".updated")).toBeVisible();
-    await expect(frame.getByRole("row", { name: /Claude/ })).toBeVisible();
-    await expect(frame.getByRole("row", { name: /^Pi/ })).toContainText("没有价格");
-    await expect(frame.locator(".scope")).toHaveText("最近 7 天，包括在 Tenon 里的用量，和在 Tenon 之外直接使用助手的用量。费用是估算，不是账单。");
-    for (const title of ["总览", "每日趋势", "明细"]) {
-      const section = frame.getByRole("region", { name: title, exact: true });
-      await expect(section.getByRole("heading", { name: title })).toBeVisible();
-      await expect(section.locator(".card")).toHaveCount(1);
-      await expect(section.locator(".card")).toHaveCSS("padding", "16px");
-    }
-    const title = (await page.getByRole("heading", { name: "用量", exact: true }).boundingBox())!;
-    const overview = (await frame.locator(".stats").boundingBox())!;
-    expect(Math.abs(overview.x - title.x)).toBeLessThanOrEqual(1);
-    await shot(page, "usage");
-    await frame.getByRole("button", { name: "30 天" }).click();
-    await frame.getByRole("button", { name: "费用", exact: true }).click();
-    await frame.getByRole("button", { name: "项目", exact: true }).click();
-    await expect(frame.getByRole("row", { name: /mobile-app/ })).toBeVisible();
-    await shot(page, "usage-cost");
-    await frame.locator(".column").last().hover();
-    await expect(frame.locator(".tooltip")).toContainText("估算费用");
-    // 有价格的只是一部分时说明金额不完整。
-    await expect(frame.locator(".tooltip-row").filter({ hasText: "Pi" })).toContainText("没有价格");
-    await expect(frame.locator(".tooltip")).toContainText(/\d 次请求没有价格，未计入/);
-    await expect(frame.locator(".column").last()).toHaveAccessibleName(/\$[\d.]+ \d 次请求没有价格/);
-    // 各段填满整根柱子。
-    const [bar, top] = await Promise.all([".bar", ".segment"].map(part => frame.locator(".column").last().locator(part).first().boundingBox()));
-    expect(top!.y).toBeCloseTo(bar!.y, 0);
-    expect(await frame.locator(".column").last().locator(".bar").evaluate(bar => bar.getBoundingClientRect().bottom - bar.lastElementChild!.getBoundingClientRect().bottom)).toBeLessThan(1);
-    await shot(page, "usage-hover");
+const open = async (page: Page) => {
+  await page.getByRole("group").getByRole("button", { name: "用量", exact: true }).click();
+  const frame = web(page);
+  await expect(frame.locator(".updated")).toContainText("已汇总 1/1 台");
+  await expect(frame.getByRole("row", { name: /claude/i })).toBeVisible();
+  return frame;
+};
 
-    // 当天的请求都没有价格时不写成 $0.00，没有请求的日子才是 0。
-    await frame.getByRole("button", { name: "全部", exact: true }).click();
+test("总览、缓存、切换指标与日期、项目和来源筛选、完整明细、深浅及英文", async () => {
+  await run(prepare, { claude: "c1" }, async page => {
+    await page.setViewportSize({ width: 1280, height: 920 });
+    const frame = await open(page);
+    const button = (name: string) => frame.getByRole("button", { name, exact: true });
+    await expect(frame.locator(".metrics .metric")).toHaveCount(3);
+    await expect(frame.locator(".metric.tokens .metric-val")).toHaveText(/^[\d.]+M$/);
+    await expect(frame.locator(".metric.tokens")).toHaveAttribute("aria-pressed", "true");
+    await expect(frame.locator(".week-hit")).toHaveCount(7);
+    await expect(frame.locator(".column")).toHaveCount(7);
+    await expect(frame.locator(".cells button")).toHaveCount(365);
+    await expect(frame.locator(".hour-bar")).toHaveCount(24);
+    await expect(frame.getByRole("row", { name: /Pi/ })).toContainText("没有价格");
+    await expect(frame.locator(".metrics")).not.toContainText(/[万亿]/);
+    await expect(frame.getByText(/助手额度|导出/)).toHaveCount(0);
+    const selected = await frame.locator(".metric.tokens").evaluate(el => ({
+      edge: getComputedStyle(el).boxShadow, radius: parseFloat(getComputedStyle(el).borderRadius),
+      card: getComputedStyle(el).backgroundColor,
+      dates: getComputedStyle(document.querySelector(".periods")!).backgroundColor,
+      active: getComputedStyle(document.querySelector(".periods [aria-pressed=true]")!).backgroundColor,
+    }));
+    expect(selected.edge).toMatch(/4px 0px 0px.*inset|inset.*4px 0px 0px/);
+    expect(selected.radius).toBeGreaterThan(0);
+    expect(selected.dates).toBe(selected.card);
+    expect(selected.active).not.toBe(selected.dates);
+    const title = (await page.getByRole("heading", { name: "用量", exact: true }).boundingBox())!;
+    expect(Math.abs((await frame.locator(".summary").boundingBox())!.x - title.x)).toBeLessThanOrEqual(1);
+    await shot(page, "usage");
+    await frame.locator(".week-hit").nth(3).click();
+    await expect(frame.locator(".pick-day")).toHaveCount(7);
+    await expect(frame.locator(".cache-stats")).toContainText("写入缓存");
+    await frame.locator(".pick-day").nth(2).click();
+    await expect(frame.locator(".pick-day").nth(2)).toHaveAttribute("aria-pressed", "true");
+    await shot(page, "usage-cache");
+    await frame.locator(".cache-go").click();
+    await expect(frame.locator(".column")).toHaveCount(24);
+    await shot(page, "usage-day");
+    await button("返回").click();
+    await expect(frame.locator(".column")).toHaveCount(7);
+    await button("30 天").click();
+    await button("费用").click();
+    await button("项目").click();
+    await expect(frame.locator(".column")).toHaveCount(30);
+    await expect(frame.getByRole("row", { name: /mobile-app/ })).toBeVisible();
+    await expect(frame.getByRole("heading", { name: "每日费用" })).toBeVisible();
+    await shot(page, "usage-cost");
+    const partial = frame.locator(".column").nth(20);
+    await partial.hover();
+    await expect(frame.locator("#hint")).toContainText("没有价格");
+    await expect(frame.locator("#hint")).toContainText(/次请求没有价格，未计入/);
+    await expect(partial).toHaveAccessibleName(/\$[\d.]+ \d 次请求没有价格/);
+    await shot(page, "usage-hover");
+    await button("全部").click();
     await expect(frame.locator(".column").first()).toHaveAccessibleName(/没有价格$/);
     await expect(frame.locator(".column").nth(1)).toHaveAccessibleName(/\$0\.00$/);
     await frame.locator(".column").first().hover();
-    await expect(frame.locator(".tooltip-total")).toContainText("没有价格");
-    await shot(page, "usage-unpriced-day");
-    await frame.getByRole("button", { name: "30 天" }).click();
-
-    // 在 Tenon 里打开过的会话按 Tenon 的项目算。
-    await frame.getByRole("button", { name: "在 Tenon 里" }).click();
+    await expect(frame.locator("#hint")).toContainText("没有价格");
+    await button("30 天").click();
+    await button("请求数").click();
+    await expect(frame.getByRole("heading", { name: "每日请求数" })).toBeVisible();
+    await frame.getByRole("row", { name: /mobile-app/ }).getByRole("button").click();
+    await expect(frame.locator(".filter-tag")).toContainText("mobile-app");
+    await expect(frame.locator(".legend")).toHaveCount(1);
+    await frame.locator(".column").nth(15).click();
+    await expect(frame.locator(".column")).toHaveCount(24);
+    await expect(frame.locator(".filter-tag")).toContainText("mobile-app");
+    await button("返回").click();
+    await frame.locator(".filter-tag").click();
+    await frame.locator('[data-value="origin"].trigger').click();
+    await button("在 Tenon 里").click();
     await expect(frame.getByRole("row", { name: /sample/ })).toBeVisible();
-    await expect(frame.locator(".scope")).toHaveText("最近 30 天，只算在 Tenon 里的用量。费用是估算，不是账单。");
     await expect(frame.getByRole("row", { name: /mobile-app/ })).toHaveCount(0);
-    await frame.getByRole("button", { name: "全部来源" }).click();
-
-    await frame.getByRole("button", { name: "模型", exact: true }).click();
-    // 切换深浅不重画，悬停和滚动都不受影响。
-    await frame.locator(".chart").evaluate(element => { element.dataset.kept = "yes"; });
+    await frame.locator('[data-value="origin"].trigger').click();
+    await button("全部来源").click();
+    await button("查看完整明细").click();
+    await expect(frame.locator("tbody tr").first()).toBeVisible();
+    const sort = frame.locator("thead").getByRole("button", { name: "估算费用" });
+    await sort.click();
+    await expect(frame.locator("thead th[aria-sort]")).toHaveAttribute("aria-sort", "descending");
+    await sort.click();
+    await expect(frame.locator("thead th[aria-sort]")).toHaveAttribute("aria-sort", "ascending");
+    await shot(page, "usage-details");
+    await button("返回总览").click();
+    await button("模型").click();
+    await frame.locator(".chart").evaluate(el => { el.dataset.kept = "yes"; });
     await page.evaluate(() => window.tenon!.setTheme({ appearance: "dark" }));
     await expect(frame.locator("html")).toHaveAttribute("data-appearance", "dark");
     await expect(frame.locator(".chart")).toHaveAttribute("data-kept", "yes");
     await shot(page, "usage-dark");
-    const fontSizes = () => frame.locator("body, .choices button, .stat-value, .axis").evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).fontSize)));
-    const standard = await fontSizes();
+    const fontSizes = () => frame.locator("body, .periods [aria-pressed=true], .metric.tokens .metric-val, .guide:first-child span")
+      .evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).fontSize)));
+    const normal = await fontSizes();
     const changeSize = async (name: string) => {
       await page.getByRole("button", { name: "设置", exact: true }).click();
       await page.getByRole("button", { name: "外观", exact: true }).click();
       await page.getByRole("radio", { name, exact: true }).click();
       await page.getByRole("button", { name: "通用", exact: true }).click();
-      await page.getByRole("group").getByRole("button", { name: "用量", exact: true }).click();
-      await expect(frame.locator(".stat-value").first()).toBeVisible();
+      await open(page);
     };
     await changeSize("小");
-    await expect.poll(async () => (await fontSizes()).every((size, index) => size < standard[index]!)).toBe(true);
-    await shot(page, "usage-small-dark");
+    await expect.poll(async () => (await fontSizes()).every((size, i) => size < normal[i]!)).toBe(true);
     await changeSize("大");
-    await expect.poll(async () => (await fontSizes()).every((size, index) => size > standard[index]!)).toBe(true);
+    await expect.poll(async () => (await fontSizes()).every((size, i) => size > normal[i]!)).toBe(true);
     await page.evaluate(() => window.tenon!.setTheme({ appearance: "light" }));
     await language(page, "English");
-    if (!await frame.getByText("Estimated cost").isVisible()) await page.getByRole("button", { name: "Usage", exact: true }).click();
-    await expect(web(page).getByText("Estimated cost")).toBeVisible();
-    for (const name of ["30 days", "Cost", "Model"]) await expect(web(page).getByRole("button", { name, exact: true })).toHaveAttribute("aria-pressed", "true");
+    if (!await page.getByRole("region", { name: "Usage", exact: true }).isVisible()) await page.getByRole("button", { name: "Usage", exact: true }).click();
+    for (const name of ["30 days", "Requests", "Model"]) await expect(button(name)).toHaveAttribute("aria-pressed", "true");
     await shot(page, "usage-en");
-    expect(await overflow(page)).toBe(0);
-    await page.setViewportSize({ width: 640, height: 800 });
-    expect(await overflow(page)).toBe(0);
-    await web(page).getByRole("button", { name: "Computer", exact: true }).click();
-    await expect(web(page).getByRole("table").getByRole("img", { name: "This computer" })).toHaveAttribute("title", "This computer");
-    await shot(page, "usage-narrow-en");
-    // 640px 时明细可能完整放得下，继续缩窄以验证首列固定。
-    await page.setViewportSize({ width: 460, height: 800 });
-    const fixedColumn = await web(page).locator(".table-scroll").evaluate(scroller => {
+    for (const width of [900, 640, 460]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await overflow(page)).toBe(0);
+      await expect(frame.locator(".metrics")).toBeVisible();
+    }
+    await button("Computer").click();
+    await button("View full breakdown").click();
+    await expect(frame.getByRole("table").getByRole("img", { name: "This computer" })).toHaveAttribute("title", "This computer");
+    const fixed = await frame.locator(".table-scroll").evaluate(scroller => {
       const cell = scroller.querySelector("tbody th")!;
       const left = cell.getBoundingClientRect().left;
       scroller.scrollLeft = scroller.scrollWidth;
-      return {
-        scrolled: scroller.scrollLeft,
-        offset: cell.getBoundingClientRect().left - left,
-        sameBackground: getComputedStyle(cell).backgroundColor === getComputedStyle(scroller.parentElement!).backgroundColor,
-      };
+      return { x: scroller.scrollLeft, offset: cell.getBoundingClientRect().left - left,
+        bg: getComputedStyle(cell).backgroundColor === getComputedStyle(scroller).backgroundColor };
     });
-    expect(fixedColumn.scrolled).toBeGreaterThan(0);
-    expect(fixedColumn.offset).toBeCloseTo(0, 0);
-    expect(fixedColumn.sameBackground).toBe(true);
-    const dates = await web(page).locator(".axis > span > span:visible").evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON() as DOMRect));
-    expect(dates.length).toBeGreaterThan(1);
-    expect(dates.every((date, index) => index === 0 || dates[index - 1]!.right <= date.left)).toBe(true);
+    expect(fixed.x).toBeGreaterThan(0);
+    expect(fixed.offset).toBeCloseTo(0, 0);
+    expect(fixed.bg).toBe(true);
+    await shot(page, "usage-narrow-en");
   });
 });
 
-test("没有价格数据时，费用趋势只说明没有价格", async () => {
+test("没有价格不以零代替费用，可回到 Token，日期弹层可选单日和长范围", async () => {
   await run(home => prepare(home, false), { claude: "c1" }, async page => {
-    await page.getByRole("group").getByRole("button", { name: "用量", exact: true }).click();
-    const frame = web(page);
-    await expect(frame.locator(".column").first()).toBeVisible();
-    await frame.getByRole("button", { name: "费用", exact: true }).click();
+    const frame = await open(page);
+    const button = (name: string) => frame.getByRole("button", { name, exact: true });
+    await button("费用").click();
     await expect(frame.locator(".column")).toHaveCount(0);
-    await expect(frame.getByRole("region", { name: "每日趋势" })).toContainText("没有价格");
+    await expect(frame.getByRole("heading", { name: "没有价格" })).toBeVisible();
     await expect(frame.getByText("$")).toHaveCount(0);
     await shot(page, "usage-no-price");
+    await button("查看 Token 用量").click();
+    await button("90 天").click();
+    await expect(frame.locator(".column")).toHaveCount(90);
+    await button("1 年").click();
+    await expect(frame.locator(".column")).toHaveCount(53);
+    await frame.locator(".calendar-btn").click();
+    await frame.locator(".dates button.current").click();
+    await button("应用").click();
+    await expect(frame.locator(".column")).toHaveCount(24);
+  });
+});
+
+test("仅总览自动刷新，不刷新时可手动刷新，返回仍保留设置", async () => {
+  await run(prepare, { claude: "c1" }, async (page, home) => {
+    const frame = await open(page);
+    const trigger = frame.locator(".refresh-trigger");
+    const total = frame.locator(".metric.requests .metric-val");
+    const count = async () => Number((await total.innerText()).replaceAll(",", ""));
+    const before = await count();
+    const append = (id: number) => appendFileSync(join(home, ".claude/projects/-demo/c1.jsonl"), JSON.stringify({
+      type: "assistant", requestId: "new-" + id, sessionId: "c1", cwd: "/demo/website", timestamp: new Date().toISOString(),
+      message: { model: "claude-opus-demo", usage: { input_tokens: 1700, output_tokens: 200 } },
+    }) + "\n");
+    await expect(trigger).toHaveText("5 秒");
+    await trigger.click();
+    await expect(frame.locator(".pop-interval .option")).toHaveText(["3 秒", "5 秒", "10 秒", "30 秒", "不刷新"]);
+    await shot(page, "usage-refresh");
+    await frame.locator(".pop-interval .option").first().click();
+    await frame.locator(".week-hit").first().hover();
+    append(1);
+    await expect.poll(count, { timeout: 7500 }).toBe(before + 1);
+    await expect(frame.locator("#hint")).toBeVisible();
+    await frame.locator(".all-details").click();
+    await expect(trigger).toHaveCount(0);
+    append(2);
+    await page.waitForTimeout(3400);
+    await frame.getByRole("button", { name: "返回总览" }).click();
+    expect(await count()).toBe(before + 1);
+    await trigger.click();
+    await frame.getByRole("button", { name: "不刷新" }).click();
+    await page.waitForTimeout(3400);
+    expect(await count()).toBe(before + 1);
+    await frame.getByRole("button", { name: "立即刷新" }).click();
+    await expect.poll(count).toBe(before + 2);
+    await page.getByRole("group").getByRole("button", { name: "用量", exact: true }).click();
+    await expect(frame.locator(".metric")).toHaveCount(0);
+    await open(page);
+    await expect(trigger).toHaveText("不刷新");
   });
 });

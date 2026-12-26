@@ -22,6 +22,17 @@ export interface RequestRow extends Omit<Usage, "root" | "cost" | "model" | "pro
 export class Store {
   private readonly db: DatabaseSync;
 
+  // 同一插件进程中的快照版本。断线重开时客户端从头取，旧客户端也始终取全量。
+  revision = 0;
+  private dirtyFrom = Infinity;
+  private lastChange = 0;
+
+  /** 只保留最近一笔事务的边界。错过多笔，或者会话归属改变时重新取全量。 */
+  changesSince(revision?: number) {
+    if (revision === this.revision) return Infinity;
+    return revision === this.revision - 1 ? this.lastChange : 0;
+  }
+
   constructor(path: string) {
     const db = this.db = new DatabaseSync(path);
     db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
@@ -63,10 +74,15 @@ export class Store {
   /** 已经在事务里时并入外层，整批一起生效。 */
   transaction<T>(run: () => T) {
     if (this.db.isTransaction) return run();
+    this.dirtyFrom = Infinity;
     this.db.exec("BEGIN");
     try {
       const result = run();
       this.db.exec("COMMIT");
+      if (this.dirtyFrom !== Infinity) {
+        this.revision++;
+        this.lastChange = this.dirtyFrom;
+      }
       return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -78,10 +94,11 @@ export class Store {
   private insert(usage: Usage, tenon: boolean) {
     const { key, harness, session, root, at, model, project, input, cacheRead, cacheWrite, cacheWriteLong, output, calls, cost } = usage;
     // 同一次回复可能分几行写，前面几行的输出量还没有数完，取最大的。
-    this.db.prepare(`INSERT INTO requests VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET output = max(output, excluded.output) WHERE excluded.output > output`)
-      .run(key, Number(tenon), harness, session, root ?? null, at, model ?? null, project ?? null, input, cacheRead, cacheWrite,
+    const updated = this.db.prepare(`INSERT INTO requests VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET output = max(output, excluded.output) WHERE excluded.output > output RETURNING at`)
+      .get(key, Number(tenon), harness, session, root ?? null, at, model ?? null, project ?? null, input, cacheRead, cacheWrite,
         cacheWriteLong, output, calls, cost ?? null);
+    if (updated) this.dirtyFrom = Math.min(this.dirtyFrom, Number(updated.at));
   }
 
   saveFile(path: string, stamp: string, requests: Usage[]) {
@@ -100,7 +117,8 @@ export class Store {
   saveTenon(records: UsageRecord[]) {
     this.transaction(() => {
       const known = this.db.prepare(`INSERT INTO tenon VALUES (?, ?, ?)
-        ON CONFLICT DO UPDATE SET project = coalesce(excluded.project, project)`);
+        ON CONFLICT DO UPDATE SET project = excluded.project
+        WHERE excluded.project IS NOT NULL AND excluded.project IS NOT project`);
       for (const record of records) {
         const { runtimeId, nativeSessionId, projectPath, request } = record;
         // 旧 daemon 不给原生会话 ID，无法与本机记录核对，宁可不计。
@@ -108,7 +126,8 @@ export class Store {
         // Runtime ID 由设备、助手和账号三段组成。
         const harness = decodeURIComponent(runtimeId.split(":")[1] ?? "");
         const { at, model, inputTokens, cacheReadTokens = 0, cacheWriteTokens = 0, outputTokens = 0, calls = 1 } = request;
-        known.run(harness, nativeSessionId, projectPath ?? null);
+        // 新归类的会话及子助手可能已有更早的原生记录。
+        if (known.run(harness, nativeSessionId, projectPath ?? null).changes) this.dirtyFrom = 0;
         this.insert({
           key: tenonKey(record), harness, session: nativeSessionId, at, model, project: projectPath,
           input: inputTokens, cacheRead: cacheReadTokens, cacheWrite: cacheWriteTokens, cacheWriteLong: 0, output: outputTokens, calls,
