@@ -64,8 +64,8 @@ function calculate() {
 
 function computer({ name, icon, localMark }: PanelHost) {
   return h("span", { class: "group-name computer", title: name },
-    h("img", { src: icon, width: "16", height: "16", alt: "" }), h("span", { class: "computer-name" }, name),
-    localMark && h("img", { src: localMark.icon, width: "12", height: "12", alt: localMark.label, title: localMark.label }));
+    h("img", { src: icon, alt: "" }), h("span", { class: "group-label" }, name),
+    localMark && h("img", { class: "local-mark", src: localMark.icon, alt: localMark.label, title: localMark.label }));
 }
 
 function stat(label: string, value: string, note = "", title = "") {
@@ -75,7 +75,7 @@ function stat(label: string, value: string, note = "", title = "") {
 function stats(totals: Totals) {
   const { requests, input, cacheRead, cacheWrite, output } = totals;
   const sent = input + cacheRead + cacheWrite;
-  return h("div", { class: "stats" },
+  return h("div", { class: "card stats" },
     stat(t("estimate"), costText(totals), costNote(totals)),
     stat(t("total"), compact(sent + output), count(requests) + t("requestCount"), count(sent + output)),
     stat(t("input"), compact(input), cacheWrite ? `${t("cacheWrite")} ${compact(cacheWrite)}` : "", count(input)),
@@ -84,11 +84,11 @@ function stats(totals: Totals) {
 }
 
 function groupName(dimension: Dimension, key: string) {
-  if (dimension === "harness") return h("span", { class: "group-name" }, swatch(key), harnessName(key));
-  if (dimension === "model") return h("span", { class: "group-name" }, key || t("unknownModel"));
+  if (dimension === "harness") return h("span", { class: "group-name" }, swatch(key), h("span", { class: "group-label" }, harnessName(key)));
+  if (dimension === "model") return h("span", { class: "group-name", title: key }, h("span", { class: "group-label" }, key || t("unknownModel")));
   if (dimension === "host") return computer(sources.list.find(({ host }) => host.id === key)!.host);
   const name = key.split("/").findLast(Boolean);
-  return h("span", { class: "group-name", title: key }, h("span", { class: "project" }, name ?? t("noProject")),
+  return h("span", { class: "group-name", title: key }, h("span", { class: "group-label" }, name ?? t("noProject")),
     !!key && h("span", { class: "path" }, key));
 }
 
@@ -98,9 +98,9 @@ function table({ groups }: Report, dimension: Dimension) {
   const row = (group: Group) => h("tr", {}, h("th", { scope: "row" }, groupName(dimension, group.key)), h("td", {}, count(group.requests)),
     number(group.input), number(group.cacheRead), number(group.cacheWrite), number(group.output),
     h("td", { class: group.unpriced === group.requests ? "muted" : "", title: costNote(group) }, costText(group)));
-  return h("div", { class: "table" }, h("table", {},
+  return h("div", { class: "card table" }, h("div", { class: "table-scroll", tabindex: "0", role: "region", "aria-label": t(dimension) }, h("table", {},
     h("thead", {}, h("tr", {}, ...[t(dimension), t("requests"), t("input"), t("cacheRead"), t("cacheWrite"), t("output"), t("cost")].map(name => h("th", { scope: "col" }, name)))),
-    h("tbody", {}, ...rows.map(row))), rest > 0 && h("p", { class: "muted" }, t("rest") + count(rest) + t("restItems")));
+    h("tbody", {}, ...rows.map(row)))), rest > 0 && h("p", { class: "muted" }, t("rest") + count(rest) + t("restItems")));
 }
 
 function renderProgress() {
@@ -140,8 +140,8 @@ function renderHead() {
   // 页面名称由桌面端显示在上方。
   head.replaceChildren(h("div", { class: "filters" }, choices(t("range"), RANGES, view.range, rangeName, range => change({ range })),
     choices(t("origin"), ORIGINS, view.origin, originName, origin => change({ origin }))),
-  h("span", { class: "updated" }, t("summary") + loaded.length + "/" + sources.list.length + t("computers"),
-    !!loaded.length && !!at && " · " + t("updated") + date(at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })), refresh);
+  h("div", { class: "update" }, h("span", { class: "updated" }, t("summary") + loaded.length + "/" + sources.list.length + t("computers"),
+    !!loaded.length && !!at && " · " + t("updated") + date(at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })), refresh));
 }
 
 function priceLine() {
@@ -152,18 +152,24 @@ function priceLine() {
     h("p", {}, t("costNote")), h("p", {}, t("sources")));
 }
 
+function section(title: string, card: HTMLElement, action?: HTMLElement, description?: string) {
+  return h("section", { "aria-label": title },
+    h("div", { class: "section-head" }, h("h2", {}, title), action),
+    description && h("p", { class: "scope" }, description), card);
+}
+
 function render() {
   renderHead();
   renderProgress();
   if (!report) return content.replaceChildren();
   if (!report.totals.requests) {
-    return content.replaceChildren(h("p", { class: "empty" }, report.query.range === "all" && view.origin === "all" ? t("emptyFirst") : t("empty")));
+    return content.replaceChildren(h("p", { class: "card empty" }, report.query.range === "all" && view.origin === "all" ? t("emptyFirst") : t("empty")));
   }
   const trend = { hour: "trendHour", day: "trendDay", week: "trendWeek" } as const;
-  content.replaceChildren(h("p", { class: "scope" }, scopeText(report.query)), stats(report.totals),
-    h("section", {}, h("div", { class: "section-head" }, h("h2", {}, t(trend[report.unit])),
-      choices(t("metric"), ["tokens", "cost"] as const, view.metric, t, metric => change({ metric }))), chart(report, view.metric)),
-    h("section", {}, choices("", DIMENSIONS, view.dimension, t, dimension => change({ dimension })), table(report, view.dimension)),
+  content.replaceChildren(section(t("overview"), stats(report.totals), undefined, scopeText(report.query)),
+    section(t(trend[report.unit]), h("div", { class: "card" }, chart(report, view.metric)),
+      choices(t("metric"), ["tokens", "cost"] as const, view.metric, t, metric => change({ metric }))),
+    section(t("details"), table(report, view.dimension), choices(t("groupBy"), DIMENSIONS, view.dimension, t, dimension => change({ dimension }))),
     priceLine());
 }
 

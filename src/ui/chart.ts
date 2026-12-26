@@ -28,7 +28,7 @@ export const swatch = (harness: string) => h("span", { class: "swatch series-" +
 
 export function chart({ buckets, unit, totals }: Report, metric: Metric) {
   if (metric === "cost" && totals.unpriced === totals.requests) return h("p", { class: "empty" }, t("noPrice"));
-  const format = metric === "cost" ? money : compact;
+  const format = (value: number) => metric === "tokens" ? compact(value) : value >= 1000 ? "$" + compact(value) : money(value);
   const text = (value: Value) => metric === "cost" ? costText(value) : compact(value.tokens);
   const present = [...new Set(buckets.flatMap(({ harnesses }) => Object.keys(harnesses)))]
     .sort((a, b) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99));
@@ -59,7 +59,7 @@ export function chart({ buckets, unit, totals }: Report, metric: Metric) {
       const center = column.offsetLeft + column.offsetWidth / 2;
       // 放在柱子旁边，不挡住正在看的这一根。
       const right = center + 14;
-      tooltip.style.left = Math.max(0, right > space ? center - 14 - tooltip.offsetWidth : right) + "px";
+      tooltip.style.left = Math.max(0, Math.min(space, right > space ? center - 14 - tooltip.offsetWidth : right)) + "px";
     };
     column.addEventListener("pointerenter", show);
     column.addEventListener("focus", show);
@@ -69,10 +69,13 @@ export function chart({ buckets, unit, totals }: Report, metric: Metric) {
   });
   plot.append(h("div", { class: "columns" }, ...columns), tooltip);
 
-  // 日期太密会叠在一起，最多标七个。
-  const every = Math.ceil(buckets.length / 7);
-  const axis = h("div", { class: "axis", "aria-hidden": "true" }, ...buckets.map(({ at }, index) =>
-    h("span", {}, index % every === 0 && h("span", {}, label(at, unit)))));
+  // 日期随可用宽度减到四个或两个。每根柱子的日期仍可悬停或聚焦查看。
+  const every = (count: number) => Math.ceil(buckets.length / count);
+  const wide = every(7), medium = every(4), narrow = every(2);
+  const axis = h("div", { class: "axis", "aria-hidden": "true" }, ...buckets.map(({ at }, index) => {
+    const density = [index % wide === 0 && "wide", index % medium === 0 && "medium", index % narrow === 0 && "narrow"].filter(Boolean);
+    return h("span", {}, density.length > 0 && h("span", { class: density.join(" ") }, label(at, unit)));
+  }));
   const legend = present.length > 1 && h("div", { class: "legend" }, ...present.map(name => h("span", {}, swatch(name), harnessName(name))));
   return h("div", { class: "chart" }, legend, plot, axis);
 }

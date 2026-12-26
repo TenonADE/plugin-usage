@@ -42,6 +42,11 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     await expect(frame.getByRole("row", { name: /Claude/ })).toBeVisible();
     await expect(frame.getByRole("row", { name: /^Pi/ })).toContainText("没有价格");
     await expect(frame.locator(".scope")).toHaveText("最近 7 天，包括在 Tenon 里的用量，和在 Tenon 之外直接使用助手的用量。费用是估算，不是账单。");
+    for (const title of ["总览", "每日趋势", "明细"]) {
+      const section = frame.getByRole("region", { name: title, exact: true });
+      await expect(section.getByRole("heading", { name: title })).toBeVisible();
+      await expect(section.locator(".card")).toHaveCount(1);
+    }
     await shot(page, "usage");
     await frame.getByRole("button", { name: "30 天" }).click();
     await frame.getByRole("button", { name: "费用", exact: true }).click();
@@ -83,6 +88,14 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     await expect(frame.locator("html")).toHaveAttribute("data-appearance", "dark");
     await expect(frame.locator(".chart")).toHaveAttribute("data-kept", "yes");
     await shot(page, "usage-dark");
+    const fontSizes = () => frame.locator("body, .choices button, .stat-value, .axis").evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).fontSize)));
+    const standard = await fontSizes();
+    await page.evaluate(() => window.tenon!.setTheme({ size: "small" }));
+    await expect.poll(async () => (await fontSizes()).every((size, index) => size < standard[index]!)).toBe(true);
+    await shot(page, "usage-small-dark");
+    await page.evaluate(() => window.tenon!.setTheme({ size: "large" }));
+    await expect.poll(async () => (await fontSizes()).every((size, index) => size > standard[index]!)).toBe(true);
+    await expect(frame.locator(".chart")).toHaveAttribute("data-kept", "yes");
     await page.evaluate(() => window.tenon!.setTheme({ appearance: "light" }));
     await language(page, "English");
     if (!await frame.getByText("Estimated cost").isVisible()) await page.getByRole("button", { name: "Usage", exact: true }).click();
@@ -90,11 +103,27 @@ test("打开就有汇总，切换范围、来源和分组，宽窄、深浅和�
     for (const name of ["30 days", "Cost", "Model"]) await expect(web(page).getByRole("button", { name, exact: true })).toHaveAttribute("aria-pressed", "true");
     await shot(page, "usage-en");
     expect(await overflow(page)).toBe(0);
-    await page.setViewportSize({ width: 720, height: 800 });
+    await page.setViewportSize({ width: 640, height: 800 });
     expect(await overflow(page)).toBe(0);
-    await shot(page, "usage-narrow-en");
     await web(page).getByRole("button", { name: "Computer", exact: true }).click();
     await expect(web(page).getByRole("table").getByRole("img", { name: "This computer" })).toHaveAttribute("title", "This computer");
+    const fixedColumn = await web(page).locator(".table-scroll").evaluate(scroller => {
+      const cell = scroller.querySelector("tbody th")!;
+      const left = cell.getBoundingClientRect().left;
+      scroller.scrollLeft = scroller.scrollWidth;
+      return {
+        scrolled: scroller.scrollLeft,
+        offset: cell.getBoundingClientRect().left - left,
+        sameBackground: getComputedStyle(cell).backgroundColor === getComputedStyle(scroller.parentElement!).backgroundColor,
+      };
+    });
+    expect(fixedColumn.scrolled).toBeGreaterThan(0);
+    expect(fixedColumn.offset).toBeCloseTo(0, 0);
+    expect(fixedColumn.sameBackground).toBe(true);
+    const dates = await web(page).locator(".axis > span > span:visible").evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON() as DOMRect));
+    expect(dates.length).toBeGreaterThan(1);
+    expect(dates.every((date, index) => index === 0 || dates[index - 1]!.right <= date.left)).toBe(true);
+    await shot(page, "usage-narrow-en");
   });
 });
 
@@ -105,7 +134,7 @@ test("没有价格数据时，费用趋势只说明没有价格", async () => {
     await expect(frame.locator(".column").first()).toBeVisible();
     await frame.getByRole("button", { name: "费用", exact: true }).click();
     await expect(frame.locator(".column")).toHaveCount(0);
-    await expect(frame.locator("section").first()).toContainText("没有价格");
+    await expect(frame.getByRole("region", { name: "每日趋势" })).toContainText("没有价格");
     await expect(frame.getByText("$")).toHaveCount(0);
     await shot(page, "usage-no-price");
   });
