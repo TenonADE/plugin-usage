@@ -40,7 +40,7 @@ export interface Day extends Totals { at: number }
 export interface Bucket extends Day {
   /** 最后一天的本地零点。 */
   end: number;
-  /** 按助手分。费用只含有价格的请求。 */
+  /** 按 Agent 分。费用只含有价格的请求。 */
   harnesses: Record<string, { tokens: number } & Pick<Totals, "requests" | "cost" | "unpriced">>;
 }
 

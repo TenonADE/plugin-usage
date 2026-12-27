@@ -123,10 +123,10 @@ export class Store {
         const { runtimeId, nativeSessionId, projectPath, request } = record;
         // 旧 daemon 不给原生会话 ID，无法与本机记录核对，宁可不计。
         if (!nativeSessionId) continue;
-        // Runtime ID 由设备、助手和账号三段组成。
+        // Runtime ID 由设备、Agent 和账号三段组成。
         const harness = decodeURIComponent(runtimeId.split(":")[1] ?? "");
         const { at, model, inputTokens, cacheReadTokens = 0, cacheWriteTokens = 0, outputTokens = 0, calls = 1 } = request;
-        // 新归类的会话及子助手可能已有更早的原生记录。
+        // 新归类的会话及子 Agent 可能已有更早的原生记录。
         if (known.run(harness, nativeSessionId, projectPath ?? null).changes) this.dirtyFrom = 0;
         this.insert({
           key: tenonKey(record), harness, session: nativeSessionId, at, model, project: projectPath,

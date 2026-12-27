@@ -11,7 +11,7 @@ import { launchDesktop, stop, tenon } from "../../../../desktop/e2e/desktop";
 const shots = join(tmpdir(), "tn-w2-usage-plugins");
 export const shot = (page: Page, name: string) => page.screenshot({ path: join(shots, name + ".png"), scale: "css", animations: "disabled" });
 
-/** sessions 是各助手新建任务时用的原生会话 ID，tasks 是要先建好的任务。 */
+/** sessions 是各 Agent 新建任务时用的原生会话 ID，tasks 是要先建好的任务。 */
 export async function run(prepare: (home: string) => void, sessions: Record<string, string>, use: (page: Page, home: string) => Promise<void>) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "tn-u-")));
   const sockets = new Set<Socket>();

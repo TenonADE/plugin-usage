@@ -33,7 +33,7 @@ export function* merge(sources: Map<string, RequestRow[]>, since: number): Gener
     }
   }
 
-  // 原生请求有固定 key，镜像和续接拷贝的历史只计一次。子助手也推进主会话的已读时间。
+  // 原生请求有固定 key，镜像和续接拷贝的历史只计一次。子 Agent 也推进主会话的已读时间。
   for (const row of native.values()) {
     const own = sessions.get(sessionKey(row));
     const main = row.root ? sessions.get(sessionKey(row, row.root)) : undefined;

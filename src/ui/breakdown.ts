@@ -14,7 +14,7 @@ export function sortRows(rows: Group[], { key, asc }: Sort, label: (v: Group) =>
   });
 }
 const nouns = (dimension: Dimension | "kind") => ({
-  harness: tr("个助手", "assistants"), project: tr("个项目", "projects"), model: tr("个模型", "models"),
+  harness: tr("个 Agent", "agents"), project: tr("个项目", "projects"), model: tr("个模型", "models"),
   host: tr("台电脑", "computers"), kind: tr("种类型", "types"),
 })[dimension];
 
