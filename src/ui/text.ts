@@ -45,7 +45,7 @@ export const t = (key: keyof typeof labels) => labels[key][zh() ? 0 : 1];
 export const originName = (origin: Origin) => t(origin === "all" ? "allOrigins" : origin);
 export const rangeName = (range: Range) => t(range);
 export const refreshName = (seconds: number) => seconds ? tr(seconds + " 秒", seconds + "s") : t("off");
-export const harnessName = (key: string) => new Map([["claude", "Claude"], ["codex", "Codex"], ["pi", "Pi"], ["agy", "agy"], ["grok", "Grok"]]).get(key) ?? key;
+export const harnessName = (key: string) => new Map([["claude", "Claude"], ["codex", "Codex"], ["pi", "Pi"], ["agy", "agy"], ["grok", "Grok"], ["cursor", "Cursor"]]).get(key) ?? key;
 export const count = (n: number) => Math.round(n).toLocaleString("en-US");
 export const round = (n: number, digits = 1) => Number(n.toFixed(digits)).toLocaleString("en-US", { maximumFractionDigits: digits });
 export function compact(n: number) {

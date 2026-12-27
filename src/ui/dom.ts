@@ -21,7 +21,7 @@ export const esc = (value: string | number) => String(value).replaceAll("&", "&a
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 export const icon = (name: string, cls = "") => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
 export const tiny = (name: string) => icon(name, "tiny");
-const assistants = ["codex", "claude", "pi", "agy", "grok"];
+const assistants = ["codex", "claude", "pi", "agy", "grok", "cursor"];
 export const brand = (key: string) => icon(assistants.includes(key) ? key : "Robot", "brand");
 export const color = (i: number) => `var(--c${i % 8})`;
 export const series = (key: string) => color(assistants.includes(key) ? assistants.indexOf(key) : 7);
