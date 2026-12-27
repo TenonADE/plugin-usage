@@ -379,7 +379,7 @@ test("委派：A 有补录、B 有原生请求，计入 B，项目归 A，单独
   b.close();
 });
 
-test("镜像：原生历史与子助手不重复。移交后相同会话的新请求仍计入", () => {
+test("镜像：原生历史与子 Agent 不重复。移交后相同会话的新请求仍计入", () => {
   const first = row({ key: "r1", at: stamp(1) });
   const child = row({ key: "child", session: "sub", root: "s", at: stamp(2) });
   const copy = row({ native: 0, tenon: 1, key: "tenon", at: stamp(3), project: "/A" });
@@ -427,7 +427,7 @@ test("明细页重连只读取快照，其他电脑的已完成结果仍保留",
   assert.deepEqual([...sources.snapshots().keys()], ["A", "B"]);
 });
 
-test("跨机同一模型，按每次请求的上下文分档并保留助手自报费用", () => {
+test("跨机同一模型，按每次请求的上下文分档并保留 Agent 自报费用", () => {
   const price = pricer({ m: { input: 1, output: 1, tiers: [{ tier: { type: "context", size: 200_000 }, input: 4, output: 4 }] } });
   const sources = new Map([["A", [row({ model: "m", input: 150_000 })]],
     ["B", [row({ key: "long", model: "m", input: 150_000, cacheRead: 100_000 }), row({ key: "paid", cost: 0.25 })]]]);

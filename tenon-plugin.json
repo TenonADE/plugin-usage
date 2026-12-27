@@ -2,8 +2,8 @@
   "id": "usage",
   "name": { "zh": "用量", "en": "Usage" },
   "description": {
-    "zh": "汇总 Tenon 和各个助手在勾选的电脑上的 token 用量和估算费用。",
-    "en": "Token usage and estimated cost across Tenon and every assistant on selected computers."
+    "zh": "汇总 Tenon 和各个 Agent 在勾选的电脑上的 token 用量和估算费用。",
+    "en": "Token usage and estimated cost across Tenon and every agent on selected computers."
   },
   "version": "0.1.0",
   "api": 1,

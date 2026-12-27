@@ -1,4 +1,4 @@
-// 只有助手是模拟的，原生会话 ID 由用例指定，对应自编的本机记录。在 desktop 仓的目录下运行。
+// 只有 Agent 是模拟的，原生会话 ID 由用例指定，对应自编的本机记录。在 desktop 仓的目录下运行。
 import { resolve } from "node:path";
 
 const { startDaemon } = await import(resolve("../daemon/dist/api/server.js"));

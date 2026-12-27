@@ -40,7 +40,7 @@ const number = (value: unknown) => typeof value === "number" && Number.isFinite(
 const time = (value: unknown) => typeof value === "number" ? value : Date.parse(String(value)) || 0;
 
 const root = (variable: string, ...fallback: string[]) => process.env[variable] || join(homedir(), ...fallback);
-/** 没装过的助手没有这个目录。 */
+/** 没装过的 Agent 没有这个目录。 */
 const list = async (directory: string, recursive = false) =>
   (await readdir(directory, { recursive }).catch((): string[] => [])).map(name => join(directory, name));
 

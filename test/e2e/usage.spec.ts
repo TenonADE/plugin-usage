@@ -63,7 +63,7 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
     await expect(frame.locator(".hour-bar")).toHaveCount(24);
     await expect(frame.getByRole("row", { name: /Pi/ })).toContainText("没有价格");
     await expect(frame.locator(".metrics")).not.toContainText(/[万亿]/);
-    await expect(frame.getByText(/助手额度|导出/)).toHaveCount(0);
+    await expect(frame.getByText(/Agent 额度|导出/)).toHaveCount(0);
     const selected = await frame.locator(".metric.tokens").evaluate(el => ({
       edge: getComputedStyle(el).boxShadow, radius: parseFloat(getComputedStyle(el).borderRadius),
       card: getComputedStyle(el).backgroundColor,
