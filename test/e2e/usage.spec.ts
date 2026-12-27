@@ -51,6 +51,12 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
     await expect(frame.locator(".metrics .metric")).toHaveCount(3);
     await expect(frame.locator(".metric.tokens .metric-val")).toHaveText(/^[\d.]+M$/);
     await expect(frame.locator(".metric.tokens")).toHaveAttribute("aria-pressed", "true");
+    const checkCanvas = async () => {
+      for (const selector of ["html", "body"]) {
+        await expect(frame.locator(selector)).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      }
+    };
+    await checkCanvas();
     await expect(frame.locator(".week-hit")).toHaveCount(7);
     await expect(frame.locator(".column")).toHaveCount(7);
     await expect(frame.locator(".cells button")).toHaveCount(365);
@@ -71,6 +77,13 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
     const title = (await page.getByRole("heading", { name: "用量", exact: true }).boundingBox())!;
     expect(Math.abs((await frame.locator(".summary").boundingBox())!.x - title.x)).toBeLessThanOrEqual(1);
     await shot(page, "usage");
+    const toolbar = frame.locator(".settings-bar .toolbar");
+    const scroll = frame.locator("#scroll");
+    await expect(toolbar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await scroll.evaluate(el => { el.scrollTop = 240; });
+    await expect(toolbar).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await scroll.evaluate(el => { el.scrollTop = 0; });
+    await expect(toolbar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await frame.locator(".week-hit").nth(3).click();
     await expect(frame.locator(".pick-day")).toHaveCount(7);
     await expect(frame.locator(".cache-stats")).toContainText("写入缓存");
@@ -136,6 +149,7 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
     await page.evaluate(() => window.tenon!.setTheme({ appearance: "dark" }));
     await expect(frame.locator("html")).toHaveAttribute("data-appearance", "dark");
     await expect(frame.locator(".chart")).toHaveAttribute("data-kept", "yes");
+    await checkCanvas();
     await shot(page, "usage-dark");
     const fontSizes = () => frame.locator("body, .periods [aria-pressed=true], .metric.tokens .metric-val, .guide:first-child span")
       .evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).fontSize)));
