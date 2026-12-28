@@ -56,7 +56,6 @@ export function chart({ report, view, mobile }: Dashboard) {
     return button("bucket", i, body, "bar column", `aria-label="${esc(name)}" ${info}`);
   }).join("");
   const when = unit === "hour" ? date(peak.at, { hour: "2-digit", minute: "2-digit" }) : short(peak.at);
-  const unitLabel = t(unit === "week" ? "weekUnit" : unit);
   const avgLabel = t(unit === "hour" ? "hourly" : unit === "week" ? "weekly" : "daily");
   const range = mobile ? button("menu", "date", short(report.first) + (report.first === report.last ? "" : " – " + short(report.last)) + tiny("CaretDown"), "mobile-date") : "";
   return `<section class="card trend chart" aria-label="${title(unit, metric)}">
@@ -64,7 +63,7 @@ export function chart({ report, view, mobile }: Dashboard) {
     <div class="plot ${n > 8 ? "dense" : ""}">${lines}${baseline}<div class="columns">${columns}</div></div>
     <div class="trend-foot"><span>${icon("TrendUp")}${t("peak")} <b>${when}</b> · <b>${esc(display(peak, metric))}</b></span>
     <span class="avg-text"><i></i>${avgLabel} <b>${axis(avg, metric)}</b></span>
-    <span class="with-usage">${buckets.filter(b => b.requests).length} / ${n} ${unitLabel}${tr("有用量", " active")}</span></div></section>`;
+    <span class="with-usage">${buckets.filter(b => b.requests).length} / ${units(n, unit === "week" ? "weekUnit" : unit)}${tr("有用量", " active")}</span></div></section>`;
 }
 
 export function bucketDetail({ report, view }: Dashboard, index: number) {
@@ -118,7 +117,7 @@ export function activity({ history, hours, first, last }: Report) {
   const days = [0, 1, 2, 3, 4, 5, 6].map(i => `<span>${i % 2 ? weekday(midnight(history[0]!.at, i - offset)) : ""}</span>`).join("");
   const scale = [0, 1, 2, 3, 4].map(i => `<i class="h${i}"></i>`).join("");
   const detail = [[tr("活跃", "Active"), active], [tr("连续", "Streak"), streak], [tr("最长连续", "Longest"), best]]
-    .map(([label, v]) => `<span>${label} <b>${v} ${t("day")}</b></span>`).join("");
+    .map(([label, v]) => `<span>${label} <b>${units(v, "day")}</b></span>`).join("");
   return `<section class="card activity"><div class="card-top"><h2>${t("calendar")}</h2><span class="meta">${tr("近 12 个月", "Last year")} · Token</span>
     <span class="scale">${tr("少", "Less")}${scale}${tr("多", "More")}</span></div>
     <div class="hm-wrap"><div class="weekdays">${days}</div><div class="days"><div class="months">${labels.join("")}</div><div class="cells">${cells}</div></div></div>

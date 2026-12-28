@@ -15,7 +15,7 @@ const labels = {
   allHarnesses: ["全部 Agent", "All agents"], allProjects: ["全部项目", "All projects"], allModels: ["全部模型", "All models"],
   allOrigins: ["全部来源", "All sources"], tenon: ["在 Tenon 里", "In Tenon"], outside: ["Tenon 之外", "Outside Tenon"],
   filters: ["筛选用量", "Filters"], clear: ["清除筛选", "Clear filters"],
-  unknownModel: ["未知模型", "Unknown model"], noProject: ["没有项目", "No project"],
+  unknownModel: ["未知模型", "Unknown model"], noProject: ["无项目", "No project"],
   tokens: ["Token", "Tokens"], cost: ["费用", "Cost"], requests: ["请求数", "Requests"], estimate: ["估算费用", "Estimated cost"],
   total: ["合计", "Total"], input: ["输入", "Input"], cacheRead: ["缓存命中", "Cache read"],
   cacheWrite: ["写入缓存", "Cache write"], output: ["输出", "Output"], hit: ["命中率", "Hit rate"],
@@ -35,7 +35,7 @@ const labels = {
   outdated: ["插件版本过旧", "Plugin out of date"], failed: ["读取失败", "Failed to load"],
   kept: ["扫描未完成，显示上次结果", "Scan incomplete. Showing previous results."],
   stopped: ["扫描未完成，数字可能偏少", "Scan incomplete. Some records may be missing."],
-  hour: ["小时", "hours"], day: ["天", "days"], weekUnit: ["周", "weeks"],
+  hour: ["小时", "hour"], day: ["天", "day"], weekUnit: ["周", "week"],
   daily: ["日均", "Daily avg."], weekly: ["周均", "Weekly avg."], hourly: ["时均", "Hourly avg."],
   peak: ["峰值", "Peak"], calendar: ["活跃日历", "Activity"], hours: ["活跃时段", "Time of day"],
   dayView: ["按天查看", "View days"], hourView: ["按小时查看", "View hours"],
@@ -59,12 +59,14 @@ export const money = (n: number) => n > 0 && n < .01 ? "<$0.01" : "$" + n.toLoca
 type Cost = Pick<Totals, "cost" | "unpriced" | "requests">;
 export const unpriced = (v: Cost) => v.requests > 0 && v.unpriced === v.requests;
 export const costText = (v: Cost) => unpriced(v) ? t("noPrice") : money(v.cost);
-export const costNote = (v: Cost) => v.unpriced ? tr(count(v.unpriced) + " 次请求没有价格，未计入", count(v.unpriced) + " unpriced requests excluded") : "";
+export const costNote = (v: Cost) => v.unpriced ? tr(count(v.unpriced) + " 次请求没有价格，未计入", count(v.unpriced) + (v.unpriced === 1 ? " unpriced request excluded" : " unpriced requests excluded")) : "";
 export type Field = Metric | "input" | "cacheRead" | "cacheWrite" | "output" | "hit";
 export const value = (v: Totals, field: Field) => field === "tokens" ? tokensOf(v) : field === "hit" ? hitRate(v) ?? 0 : v[field];
 export const display = (v: Totals, field: Field) => field === "cost" ? costText(v) : field === "hit" ? percent(hitRate(v))
   : field === "requests" ? count(v.requests) : compact(value(v, field));
-export const requestCount = (v: Cost) => count(v.requests) + tr(" 次请求", " requests");
+/** 带单位的数量，英文按单复数写。 */
+export const units = (n: number, unit: "hour" | "day" | "weekUnit") => n + " " + t(unit) + tr("", n === 1 ? "" : "s");
+export const requestCount = (v: Cost) => count(v.requests) + tr(" 次请求", v.requests === 1 ? " request" : " requests");
 export const date = (at: number, options: Intl.DateTimeFormatOptions) =>
   new Date(at).toLocaleString(tr("zh-CN", "en-US"), { hourCycle: "h23", ...options });
 export const day = (at: number) => date(at, { month: "short", day: "numeric" });

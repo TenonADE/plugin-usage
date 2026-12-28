@@ -86,7 +86,7 @@ function renderStatus() {
   }
   const previous = rangeName(report.query.range), next = rangeName(view.range);
   const reading = sources.switching && previous !== next ?
-    `<p class="warning">${tr(`正在读取「${next}」，下方仍显示「${previous}」的用量。`, `Loading ${next}. Still showing ${previous}.`)}</p>` : "";
+    `<p class="warning">${tr(`正在读取“${next}”，下方仍显示“${previous}”的用量。`, `Loading ${next}. Still showing ${previous}.`)}</p>` : "";
   status.innerHTML = reading + progress(sources, automatic);
   content.setAttribute("aria-busy", String(sources.switching));
 }
