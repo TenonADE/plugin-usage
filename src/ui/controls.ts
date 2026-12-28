@@ -25,7 +25,8 @@ export function header(d: Dashboard, sources: Sources, canGoBack: boolean, scann
   const control = `<div class="refresh-control">${refresh}${button("menu", "interval", `<span>${interval}</span>` + tiny("CaretDown"),
     "refresh-trigger", aria(t("interval") + " " + interval) + ' aria-haspopup="dialog"')}</div>`;
   const info = action("menu", "info", "Info", t("notes"), mobile ? "raised" : "");
-  const back = action("back", "", mobile ? "CaretLeft" : "ArrowLeft", details ? t("overview") : t("back"), mobile ? "raised" : "");
+  const back = action("back", "", mobile ? "CaretLeft" : "ArrowLeft", details ? t("overview") : t("back"),
+    mobile ? "raised" + (canGoBack || details ? "" : " leave") : "");
   if (mobile) {
     const hosts = button("menu", "hosts", icon("Devices") + `<span>${progress}</span>`, "host-pill updated", aria(summary));
     return `<div class="phone-nav"><div class="nav-start">${back}${details ? "" : hosts}</div>

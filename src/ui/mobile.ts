@@ -4,8 +4,8 @@ import snapshot from "../prices.json" with { type: "json" };
 import { download, type Prices } from "../prices.ts";
 
 type PriceTable = { at: number; prices: Prices };
-type Init = { type: "init"; environment: PanelEnvironment; state?: JsonValue; pricing?: PriceTable; active: boolean };
-type Incoming = PanelToPage | Init | { type: "active"; active: boolean } | { type: "back" };
+type Init = { type: "init"; environment: PanelEnvironment; state?: JsonValue; pricing?: PriceTable; active: boolean; closable: boolean };
+type Incoming = PanelToPage | Init | { type: "active"; active: boolean } | { type: "closable"; closable: boolean } | { type: "back" };
 
 declare global {
   interface Window {
@@ -40,6 +40,9 @@ function apply(env: PanelEnvironment) {
   onEnvironment?.(env);
 }
 
+/** 平板分栏时从图标栏切走，最外层不显示返回。 */
+const setClosable = (closable: boolean) => document.documentElement.toggleAttribute("data-rooted", !closable);
+
 async function prices(update: boolean) {
   const publish = (failed = false) => onMessage({ type: "prices", updating, failed, ...pricing } as object as JsonValue);
   if (!update || updating) return publish();
@@ -56,10 +59,11 @@ async function prices(update: boolean) {
   await publish(failed);
 }
 
-function install({ state, pricing: saved, environment: env, active }: Init) {
+function install({ state, pricing: saved, environment: env, active, closable }: Init) {
   if (window.tenonPanel) return;
   if (saved && saved.at > pricing.at) pricing = saved;
   apply(env);
+  setClosable(closable);
   window.tenonPanel = {
     ready: Promise.resolve({ context: {}, state }),
     get environment() { return environment; },
@@ -89,6 +93,7 @@ window.usageReceive = message => {
   switch (message.type) {
     case "init": return install(message);
     case "active": window.dispatchEvent(new CustomEvent("usage-active", { detail: message.active })); break;
+    case "closable": setClosable(message.closable); break;
     case "back": window.dispatchEvent(new Event("usage-back")); break;
     case "environment": apply(message.environment); break;
     case "hosts":
