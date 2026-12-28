@@ -43,6 +43,13 @@ function apply(env: PanelEnvironment) {
 /** 平板分栏时从图标栏切走，最外层不显示返回。 */
 const setClosable = (closable: boolean) => document.documentElement.toggleAttribute("data-rooted", !closable);
 
+/** 页面透出 App 的背景，筛选栏吸顶后才需要底色遮住滚过的图表。 */
+const main = document.querySelector<HTMLElement>("#scroll")!;
+main.addEventListener("scroll", () => {
+  const bar = main.querySelector(".settings-bar");
+  main.toggleAttribute("data-stuck", !!bar && main.scrollTop > 0 && bar.getBoundingClientRect().top <= main.getBoundingClientRect().top);
+});
+
 async function prices(update: boolean) {
   const publish = (failed = false) => onMessage({ type: "prices", updating, failed, ...pricing } as object as JsonValue);
   if (!update || updating) return publish();
