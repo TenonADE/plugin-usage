@@ -32,7 +32,8 @@ body{user-select:none;-webkit-tap-highlight-color:transparent}
 .m-bars i{opacity:var(--fade);border-radius:2px 2px 0 0}.m-bars i:last-child{opacity:1;background:var(--blue)}
 .m-week .week-svg{width:100%;height:100%;display:block}
 .m-week{margin-inline:-4px;width:calc(100% + 8px)}
-.settings-bar{background:var(--bg);position:sticky;top:0;z-index:5}
+/* WebKit 不支持吸顶状态查询，手机页的底色始终盖到两侧留白。 */
+.settings-bar{background:var(--bg);position:sticky;top:0;z-index:5;margin-inline:calc(-1*var(--side));padding-inline:var(--side)}
 .settings-bar .toolbar{padding:12px 0;display:flex;gap:12px;align-items:center;flex-wrap:nowrap}
 .settings-bar .toolbar .periods,.group-tabs{flex:1;padding:3px;width:100%;display:flex;border-radius:var(--pill);height:44px;flex-wrap:nowrap}
 .settings-bar .toolbar .periods button,.group-tabs button{height:38px;padding:0 5px;min-width:0;flex:1;position:relative;font-size:var(--ui);gap:4px}
