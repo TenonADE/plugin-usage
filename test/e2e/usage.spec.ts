@@ -43,6 +43,91 @@ const open = async (page: Page) => {
   return frame;
 };
 
+test("首次扫描显示读取进度，重新打开先显示上次用量，后台更新保留滚动和浮层", async () => {
+  await run(prepare, { claude: "c1" }, async (page, home) => {
+    const toggle = page.getByRole("group").getByRole("button", { name: "用量", exact: true });
+    const frame = web(page);
+    const total = frame.locator(".metric.requests .metric-val");
+    const dir = join(home, ".claude/projects/-demo");
+    const blocked = async (file: string, check: () => Promise<void>) => {
+      const pipe = join(dir, file);
+      execFileSync("mkfifo", [pipe]);
+      let writer: number | undefined;
+      try {
+        await toggle.click();
+        // 读端打开才接通写端，检查期间扫描一定还没结束。
+        await expect.poll(() => {
+          try { writer = openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENXIO") throw error; }
+          return writer;
+        }).toBeDefined();
+        await check();
+      } finally {
+        if (writer !== undefined) closeSync(writer);
+        unlinkSync(pipe);
+      }
+    };
+    await blocked("first.jsonl", async () => {
+      await expect(frame.locator(".scanline")).toContainText("正在扫描");
+      await expect(frame.locator("#content")).toContainText("正在读取");
+      await expect(frame.locator(".summary, .metric")).toHaveCount(0);
+      const all = frame.getByRole("button", { name: "全部", exact: true });
+      await all.click();
+      await expect(all).toHaveAttribute("aria-pressed", "true");
+      await frame.getByRole("button", { name: "全部 Agent", exact: true }).click();
+      await expect(frame.locator(".pop-harness")).toBeVisible();
+      await page.keyboard.press("Escape");
+    });
+    const before = await total.innerText();
+    await toggle.click();
+    await expect(total).toHaveCount(0);
+    writeFileSync(join(dir, "extra.jsonl"), JSON.stringify({
+      type: "assistant", requestId: "extra", sessionId: "extra", timestamp: new Date().toISOString(),
+      message: { model: "demo", usage: { input_tokens: 123 } },
+    }) + "\n");
+    const scroll = frame.locator("#scroll");
+    const stamp = frame.locator(".stamp");
+    // 保留真实的本机通道，稍后模拟另一台电脑还在连接。
+    const peer = await page.evaluateHandle(() => {
+      const post = MessagePort.prototype.postMessage;
+      let publish: (status: string) => void;
+      MessagePort.prototype.postMessage = function (message, ...args: []) {
+        if (message?.type === "hosts" && message.hosts[0]?.status === "ready") {
+          MessagePort.prototype.postMessage = post;
+          publish = status => this.postMessage({ type: "hosts", hosts: [...message.hosts, { id: "peer", name: "慢电脑", icon: "", status }] });
+        }
+        return post.call(this, message, ...args);
+      };
+      return (status: string) => publish(status);
+    });
+    await blocked("next.jsonl", async () => {
+      await expect(total).toHaveText(before);
+      await expect(stamp).toHaveText("正在扫描…");
+      await expect(frame.locator("#top").getByRole("button", { name: "取消" })).toBeEnabled();
+      await expect(frame.locator(".scanline")).toHaveCount(0);
+      await scroll.evaluate(el => { el.scrollTop = 120; });
+      await frame.locator(".refresh-trigger").click();
+      await expect(frame.locator(".pop-interval")).toBeVisible();
+    });
+    await expect(stamp).toContainText("更新");
+    await expect(frame.locator(".pop-interval")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(total).toHaveText(String(Number(before) + 1));
+    expect(await scroll.evaluate(el => el.scrollTop)).toBe(120);
+
+    await peer.evaluate(publish => publish("opening"));
+    await expect(frame.locator(".updated")).toContainText("已汇总 1/2 台");
+    await frame.locator(".updated").click();
+    await frame.locator('#menu [data-value="host"]').click();
+    await frame.locator('#menu [data-value="peer"]').click();
+    await expect(frame.locator("#content")).toContainText("正在读取");
+    await expect(frame.locator(".summary")).toHaveCount(0);
+    await peer.evaluate(publish => publish("offline"));
+    await expect(frame.locator(".stats-head .hero-value")).toHaveText("0今日 Token");
+    await expect(frame.locator("#content")).toContainText("这段时间没有用量");
+  });
+});
+
 test("总览、缓存、切换指标与日期、项目和来源筛选、完整明细、深浅及英文", async () => {
   await run(prepare, { claude: "c1" }, async page => {
     await page.setViewportSize({ width: 1280, height: 920 });
@@ -218,6 +303,23 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
       expect(names).toEqual(["Tue", "Thu", "Sat"]);
     }
     await button("Computer").click();
+    // 大字号下最长的英文标签，文字四角都要留在悬停加粗后的内圈里。
+    for (const width of [1180, 840]) {
+      await page.setViewportSize({ width, height: 760 });
+      const clearance = await frame.locator(".donut").evaluate(el => {
+        const ring = el.querySelector("svg")!.getBoundingClientRect();
+        const cx = ring.left + ring.width / 2, cy = ring.top + ring.height / 2;
+        const distances = [...el.querySelectorAll("b, small")].map(label => {
+          const text = document.createRange();
+          text.selectNodeContents(label);
+          const r = text.getBoundingClientRect();
+          return Math.hypot(Math.max(cx - r.left, r.right - cx), Math.max(cy - r.top, r.bottom - cy));
+        });
+        return ring.width * (49 - 18 / 2) / 120 - Math.max(...distances);
+      });
+      expect(clearance).toBeGreaterThan(0);
+    }
+    await page.setViewportSize({ width: 460, height: 800 });
     await button("View full breakdown").click();
     await expect(frame.getByRole("table").getByRole("img", { name: "This computer" })).toHaveAttribute("title", "This computer");
     const fixed = await frame.locator(".table-scroll").evaluate(scroller => {
