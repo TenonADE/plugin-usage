@@ -71,6 +71,13 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
       active: getComputedStyle(document.querySelector(".periods [aria-pressed=true]")!).backgroundColor,
     }));
     expect(selected.edge).toMatch(/4px 0px 0px.*inset|inset.*4px 0px 0px/);
+    // 细边是 1px 外扩阴影，顶部亮线是 1px 内阴影；选中的卡片在此之上保留左侧蓝边。
+    const ring = /0px 0px 0px 1px(?! inset)/;
+    expect(selected.edge).toMatch(ring);
+    const plain = await frame.locator(".metric.requests").evaluate(el => getComputedStyle(el).boxShadow);
+    expect(plain).toMatch(ring);
+    expect(plain).toMatch(/0px 1px 0px 0px inset/);
+    expect(plain).not.toContain("4px 0px 0px");
     expect(selected.radius).toBeGreaterThan(0);
     expect(selected.dates).toBe(selected.card);
     expect(selected.active).not.toBe(selected.dates);

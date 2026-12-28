@@ -341,7 +341,7 @@ footer .text-btn,footer .foot-action{padding-inline:0;min-height:44px}
  .mobile-more .icon{height:14px;width:14px}
 }
 @media(min-width:1000px) and (max-height:800px){
- #app{padding-top:0}
+ #app{padding-top:1px}
  #app .phone-hero{padding-block:10px}
  .phone-hero strong{font-size:calc(var(--page) - 4px)}
  #app .metrics .metric{min-height:88px;gap:2px}.settings-bar .toolbar{padding-block:8px}
