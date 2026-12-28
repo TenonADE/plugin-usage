@@ -71,6 +71,12 @@ test("首次扫描显示读取进度，重新打开先显示上次用量，后�
       await expect(frame.locator(".scanline")).toContainText("正在扫描");
       await expect(frame.locator("#content")).toContainText("正在读取");
       await expect(frame.locator(".summary, .metric")).toHaveCount(0);
+      const all = frame.getByRole("button", { name: "全部", exact: true });
+      await all.click();
+      await expect(all).toHaveAttribute("aria-pressed", "true");
+      await frame.getByRole("button", { name: "全部 Agent", exact: true }).click();
+      await expect(frame.locator(".pop-harness")).toBeVisible();
+      await page.keyboard.press("Escape");
     });
     const before = await total.innerText();
     await toggle.click();
@@ -81,21 +87,44 @@ test("首次扫描显示读取进度，重新打开先显示上次用量，后�
     }) + "\n");
     const scroll = frame.locator("#scroll");
     const stamp = frame.locator(".stamp");
-    let previous = "";
+    // 保留真实的本机通道，稍后模拟另一台电脑还在连接。
+    const peer = await page.evaluateHandle(() => {
+      const post = MessagePort.prototype.postMessage;
+      let publish: (status: string) => void;
+      MessagePort.prototype.postMessage = function (message, ...args: []) {
+        if (message?.type === "hosts" && message.hosts[0]?.status === "ready") {
+          MessagePort.prototype.postMessage = post;
+          publish = status => this.postMessage({ type: "hosts", hosts: [...message.hosts, { id: "peer", name: "慢电脑", icon: "", status }] });
+        }
+        return post.call(this, message, ...args);
+      };
+      return (status: string) => publish(status);
+    });
     await blocked("next.jsonl", async () => {
       await expect(total).toHaveText(before);
-      previous = await stamp.innerText();
+      await expect(stamp).toHaveText("正在扫描…");
+      await expect(frame.locator("#top").getByRole("button", { name: "取消" })).toBeEnabled();
+      await expect(frame.locator(".scanline")).toHaveCount(0);
       await scroll.evaluate(el => { el.scrollTop = 120; });
       await frame.locator(".refresh-trigger").click();
       await expect(frame.locator(".pop-interval")).toBeVisible();
-      // 更新时间精确到秒，跨秒后再放开本次扫描。
-      await expect.poll(() => new Date().toLocaleTimeString("zh-CN", { hourCycle: "h23" })).not.toBe(previous.split(" ")[0]);
     });
-    await expect(stamp).not.toHaveText(previous);
+    await expect(stamp).toContainText("更新");
     await expect(frame.locator(".pop-interval")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(total).toHaveText(String(Number(before) + 1));
     expect(await scroll.evaluate(el => el.scrollTop)).toBe(120);
+
+    await peer.evaluate(publish => publish("opening"));
+    await expect(frame.locator(".updated")).toContainText("已汇总 1/2 台");
+    await frame.locator(".updated").click();
+    await frame.locator('#menu [data-value="host"]').click();
+    await frame.locator('#menu [data-value="peer"]').click();
+    await expect(frame.locator("#content")).toContainText("正在读取");
+    await expect(frame.locator(".summary")).toHaveCount(0);
+    await peer.evaluate(publish => publish("offline"));
+    await expect(frame.locator(".stats-head .hero-value")).toHaveText("0今日 Token");
+    await expect(frame.locator("#content")).toContainText("这段时间没有用量");
   });
 });
 
