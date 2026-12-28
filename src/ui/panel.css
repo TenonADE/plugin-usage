@@ -58,8 +58,8 @@ button.square:enabled:hover,.trigger:hover,.trigger[aria-expanded=true],.square[
 .cache-head .scope-note,.hero-value .cache-compare{font-size:var(--meta);font-weight:400;color:var(--muted);white-space:nowrap}
 .cache-compare .icon{width:var(--tn-size-icon);height:var(--tn-size-icon);vertical-align:-2px}
 .tiny-bars{display:flex;align-items:flex-end;gap:3px;width:54%;height:56px;align-self:center;cursor:pointer}
-.tiny-bars > *{background:color-mix(in srgb,var(--c0) 80%,transparent);border-radius:2px 2px 1px 1px;flex:1;opacity:var(--fade)}
-.summary .tiny-bars > *:last-child{background:var(--accent);opacity:1}
+.tiny-bars > *{background:color-mix(in srgb,var(--a4) 60%,transparent);border-radius:2px 2px 1px 1px;flex:1;opacity:var(--fade)}
+.summary .tiny-bars > *:last-child{background:var(--a4);opacity:1}
 .settings-bar{position:sticky;top:0;z-index:4;container-type:scroll-state}
 /* 只有吸顶后才需要遮住滚到工具栏下面的图表。 */
 /* 底色盖到页面两侧留白，下面卡片的外边不会从两旁露出；控件位置不变。 */
@@ -437,11 +437,10 @@ tfoot th,tfoot td{border:0;height:49px}
 .hero-spark button{min-width:0}
 
 @supports not (color:color-mix(in srgb,red,blue)){
- /* 混不了色时，热力图和小时柱用透明度分深浅，仍是同一个强调色。 */
- .h1,.h2,.h3,.hour-bar i{background:var(--a4)}
+ /* 混不了色时，热力图、小时柱和小柱图用透明度分深浅，仍是同一个强调色。 */
+ .h1,.h2,.h3,.hour-bar i,.tiny-bars > *{background:var(--a4)}
  .h1{opacity:.22}.h2{opacity:.48}.h3{opacity:.74}
  .hour-bar i{opacity:.5}.hour-bar.busy i,.hour-bar:hover i{opacity:1}
- .tiny-bars > *{background:var(--c0)}
  .baseline{border-color:var(--muted)}
 }
 @media(max-width:530px){
