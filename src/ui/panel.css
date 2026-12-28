@@ -10,6 +10,8 @@
  --a1:color-mix(in srgb,var(--c0) 22%,var(--field));--a2:color-mix(in srgb,var(--c0) 48%,var(--field));--a3:color-mix(in srgb,var(--c0) 74%,var(--field));--a4:var(--accent);
  --seg:color-mix(in srgb,var(--ink) 5%,var(--bg));--active:var(--card);
  --top:46px;--max:1040px;
+ /* 背景上的卡片：顶部亮线、外侧细边和两层阴影，和桌面端其他卡片一致。 */
+ --card-shadow:inset 0 1px 0 var(--tn-border-highlight),0 0 0 1px var(--tn-border-card),var(--tn-shadow-1),var(--tn-shadow-lift);
 }
 :root[data-appearance="dark"]{
  color-scheme:dark;--seg:var(--tn-surface-raised);--active:var(--tn-surface-selected);
@@ -38,10 +40,11 @@ button.square:enabled:hover,.trigger:hover,.trigger[aria-expanded=true],.square[
 .primary:hover{filter:brightness(1.05)}
 #top{height:var(--top);max-width:var(--max);margin-inline:auto;padding:0 24px 8px;display:flex;align-items:center;justify-content:flex-end;gap:4px}
 #top .stamp{margin-inline:4px}
-#scroll{position:absolute;inset:var(--top) 0 0;overflow-y:auto;overflow-x:hidden;outline:none;scrollbar-width:none;overscroll-behavior:contain}
+/* 滚动区上移 1px 再用内边距补回，首张卡片的外边才不会被裁掉。 */
+#scroll{position:absolute;inset:calc(var(--top) - 1px) 0 0;overflow-y:auto;overflow-x:hidden;outline:none;scrollbar-width:none;overscroll-behavior:contain}
 #scroll::-webkit-scrollbar{display:none}
-#app{position:relative;max-width:var(--max);padding:0 24px 16px;margin:0 auto}
-.card{border-radius:var(--lg);background:var(--card);min-width:0;padding:var(--pad)}
+#app{position:relative;max-width:var(--max);--side:24px;padding:1px var(--side) 16px;margin:0 auto}
+.card{border-radius:var(--lg);background:var(--card);min-width:0;padding:var(--pad);box-shadow:var(--card-shadow)}
 .metrics,.dashboard{display:grid;gap:var(--gap)}
 .summary{display:grid;grid-template-columns:1.13fr 1fr;background:var(--selected);padding:16px 24px;gap:32px}
 .stats-head,.cache-head{display:flex;justify-content:space-between;align-items:center;gap:16px;min-width:0}
@@ -59,7 +62,8 @@ button.square:enabled:hover,.trigger:hover,.trigger[aria-expanded=true],.square[
 .summary .tiny-bars > *:last-child{background:var(--accent);opacity:1}
 .settings-bar{position:sticky;top:0;z-index:4;container-type:scroll-state}
 /* 只有吸顶后才需要遮住滚到工具栏下面的图表。 */
-@container scroll-state(stuck: top){.settings-bar > *{background:var(--bg)}}
+/* 底色盖到页面两侧留白，下面卡片的外边不会从两旁露出；控件位置不变。 */
+@container scroll-state(stuck: top){#app .settings-bar > *{background:var(--bg);margin-inline:calc(-1*var(--side));padding-inline:var(--side)}}
 .toolbar{display:flex;gap:4px;align-items:center;padding:14px 0}
 .segment{flex:none;display:inline-flex;align-items:center;background:var(--field);border-radius:var(--pill);padding:3px;gap:0}
 .segment button{padding:0 10px;border-radius:var(--pill);height:24px;line-height:1;font-size:var(--meta);color:var(--muted);font-weight:500}
@@ -75,7 +79,7 @@ button.square:enabled:hover,.trigger:hover,.trigger[aria-expanded=true],.square[
 .filter-tag:hover{background:var(--tn-surface-mine)}
 .metrics{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:var(--gap)}
 .metric{--mini:var(--c0);display:block;text-align:left;position:relative;overflow:hidden}
-.metric[aria-pressed=true]{background:var(--card);box-shadow:inset var(--edge,4px) 0 0 var(--blue)}
+.metric[aria-pressed=true]{background:var(--card);box-shadow:inset var(--edge,4px) 0 0 var(--blue),var(--card-shadow)}
 .metric .metric-label{color:var(--muted);font-weight:500;gap:6px}
 .metric[aria-pressed=true] .metric-label{color:var(--blue);font-weight:600}
 .metric.requests{--mini:var(--c3)}.metric.cost{--mini:var(--c2)}
@@ -401,7 +405,7 @@ tfoot th,tfoot td{border:0;height:49px}
  .toolbar .trigger span{max-width:9em}
 }
 @media(max-width:530px){
- #top,#app{padding-inline:12px}
+ #top,#app{--side:12px;padding-inline:var(--side)}
  #top .updated{font-size:var(--micro);padding-inline:2px}
  #top .stamp{display:none}
  .toolbar .periods{width:100%}
