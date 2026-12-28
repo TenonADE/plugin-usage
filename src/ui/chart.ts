@@ -1,7 +1,7 @@
 import type { Bucket, Metric, Report } from "../messages.ts";
 import { midnight, sum, tokensOf } from "../report.ts";
 import { type Dashboard, action, aria, brand, button, esc, icon, series, tiny, dot, tip } from "./dom.ts";
-import { bucketLabel, compact, costNote, costText, count, date, display, harnessName, hourSpan, pad, percent, requestCount, round, short, t, tr, unpriced, value, weekday } from "./text.ts";
+import { bucketLabel, compact, costNote, costText, count, date, display, harnessName, hourSpan, pad, percent, requestCount, round, short, t, tr, unpriced, value, weekday, units } from "./text.ts";
 
 function axis(n: number, metric: Metric) {
   if (!n) return "0";
