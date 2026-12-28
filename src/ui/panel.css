@@ -437,8 +437,11 @@ tfoot th,tfoot td{border:0;height:49px}
 .hero-spark button{min-width:0}
 
 @supports not (color:color-mix(in srgb,red,blue)){
- :root{--a1:var(--selected);--a2:var(--c6);--a3:var(--c0);--a4:var(--accent)}
- .tiny-bars > *,.hour-bar i{background:var(--c0)}
+ /* 混不了色时，热力图和小时柱用透明度分深浅，仍是同一个强调色。 */
+ .h1,.h2,.h3,.hour-bar i{background:var(--a4)}
+ .h1{opacity:.22}.h2{opacity:.48}.h3{opacity:.74}
+ .hour-bar i{opacity:.5}.hour-bar.busy i,.hour-bar:hover i{opacity:1}
+ .tiny-bars > *{background:var(--c0)}
  .baseline{border-color:var(--muted)}
 }
 @media(max-width:530px){
