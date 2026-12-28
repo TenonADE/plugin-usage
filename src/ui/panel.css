@@ -7,7 +7,7 @@
  --sm:var(--tn-radius-sm);--md:var(--tn-radius-md);--lg:var(--tn-radius-lg);--xl:var(--tn-radius-xl);--pill:var(--tn-radius-full);
  --pad:var(--tn-space-16);--gap:var(--tn-space-12);--ease:var(--tn-duration-fast,120ms) ease;
  --c0:#327fda;--c1:#e88860;--c2:#36a69c;--c3:#9276d9;--c4:#dfb14e;--c5:#cb6599;--c6:#648dba;--c7:#98a4b1;
- --a1:color-mix(in srgb,var(--c0) 22%,var(--field));--a2:color-mix(in srgb,var(--c0) 48%,var(--field));--a3:color-mix(in srgb,var(--c0) 74%,var(--field));--a4:var(--accent);
+ --a1:color-mix(in srgb,var(--a4) 22%,var(--field));--a2:color-mix(in srgb,var(--a4) 48%,var(--field));--a3:color-mix(in srgb,var(--a4) 74%,var(--field));--a4:var(--accent);
  --seg:color-mix(in srgb,var(--ink) 5%,var(--bg));--active:var(--card);
  --top:46px;--max:1040px;
  /* 背景上的卡片：顶部亮线、外侧细边和两层阴影，和桌面端其他卡片一致。 */
@@ -16,7 +16,7 @@
 :root[data-appearance="dark"]{
  color-scheme:dark;--seg:var(--tn-surface-raised);--active:var(--tn-surface-selected);
  --c0:#529bf1;--c1:#f19b73;--c2:#46c1b5;--c3:#ab91f4;--c4:#ebc974;--c5:#d88ebe;--c6:#80abd6;--c7:#7e8b9b;
- --a1:color-mix(in srgb,var(--c0) 23%,var(--field));--a2:color-mix(in srgb,var(--c0) 48%,var(--field));--a3:var(--c0);--a4:var(--blue);
+ --a4:var(--blue);
 }
 *{box-sizing:border-box}
 html,body{height:100%;width:100%;margin:0;overflow:hidden}
@@ -170,7 +170,7 @@ button.legend:hover{color:var(--ink);background:var(--hover)}
 .activity-foot{gap:16px;justify-content:flex-start}.activity-foot b{padding-left:4px}
 .histogram{display:flex;gap:3px;align-items:stretch;flex:1;margin:4px 0 22px;min-height:76px}
 .hour-bar{position:relative;flex:1;display:flex;align-items:end;min-width:0;cursor:default}
-.hour-bar i{display:block;width:100%;background:color-mix(in srgb,var(--c0) var(--intensity),var(--selected));border-radius:3px 3px 1px 1px}
+.hour-bar i{display:block;width:100%;background:color-mix(in srgb,var(--a4) var(--intensity),var(--selected));border-radius:3px 3px 1px 1px}
 .hour-bar.busy i,.hour-bar:hover i{background:var(--a4)}
 .hour-bar em{position:absolute;left:0;top:calc(100% + 6px);white-space:nowrap}
 .hours .activity-foot{justify-content:space-between}
