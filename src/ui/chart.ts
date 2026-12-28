@@ -1,7 +1,7 @@
 import type { Bucket, Metric, Report } from "../messages.ts";
 import { midnight, sum, tokensOf } from "../report.ts";
 import { type Dashboard, action, aria, brand, button, esc, icon, series, tiny, dot, tip } from "./dom.ts";
-import { bucketLabel, compact, costNote, costText, count, date, display, harnessName, hourSpan, pad, percent, requestCount, round, short, t, tr, unpriced, value, weekday, units } from "./text.ts";
+import { bucketLabel, compact, costNote, costText, count, date, display, harnessName, hourSpan, pad, percent, requestCount, round, short, t, tr, units, unpriced, value, weekday } from "./text.ts";
 
 function axis(n: number, metric: Metric) {
   if (!n) return "0";
@@ -116,7 +116,7 @@ export function activity({ history, hours, first, last }: Report) {
   }).join("");
   const days = [0, 1, 2, 3, 4, 5, 6].map(i => `<span>${i % 2 ? weekday(midnight(history[0]!.at, i - offset)) : ""}</span>`).join("");
   const scale = [0, 1, 2, 3, 4].map(i => `<i class="h${i}"></i>`).join("");
-  const detail = [[tr("活跃", "Active"), active], [tr("连续", "Streak"), streak], [tr("最长连续", "Longest"), best]]
+  const detail = ([[tr("活跃", "Active"), active], [tr("连续", "Streak"), streak], [tr("最长连续", "Longest"), best]] as const)
     .map(([label, v]) => `<span>${label} <b>${units(v, "day")}</b></span>`).join("");
   return `<section class="card activity"><div class="card-top"><h2>${t("calendar")}</h2><span class="meta">${tr("近 12 个月", "Last year")} · Token</span>
     <span class="scale">${tr("少", "Less")}${scale}${tr("多", "More")}</span></div>
