@@ -87,8 +87,17 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
     const toolbar = frame.locator(".settings-bar .toolbar");
     const scroll = frame.locator("#scroll");
     await expect(toolbar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const edges = async () => {
+      const bar = (await toolbar.boundingBox())!, card = (await frame.locator(".summary").boundingBox())!;
+      return [card.x - bar.x, bar.x + bar.width - card.x - card.width];
+    };
+    expect(await edges()).toEqual([0, 0]);
     await scroll.evaluate(el => { el.scrollTop = 240; });
     await expect(toolbar).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    // 吸顶的底左右都盖过卡片的 1px 外边，且不产生横向滚动。
+    for (const extra of await edges()) expect(extra).toBeGreaterThan(1);
+    expect(await overflow(page)).toBe(0);
+    expect(await scroll.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
     await scroll.evaluate(el => { el.scrollTop = 0; });
     await expect(toolbar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await frame.locator(".week-hit").nth(3).click();

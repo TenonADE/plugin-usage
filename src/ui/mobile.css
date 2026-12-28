@@ -17,7 +17,7 @@ body{user-select:none;-webkit-tap-highlight-color:transparent}
 .refresh-control .manual{width:42px}
 .refresh-control .refresh-trigger{min-width:46px;font-size:var(--meta);gap:4px;padding:0 10px 0 8px}
 .refresh-control .refresh-trigger:after,.refresh-control .manual:after{left:0;right:0}
-#app{padding:4px 12px 46px}
+#app{--side:12px;padding:4px var(--side) 46px}
 
 #scroll{inset:var(--top) 0 0;}
 #app .phone-hero{width:100%;background:var(--selected);padding:16px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -172,7 +172,7 @@ footer .text-btn,footer .foot-action{padding-inline:0;min-height:44px}
  .phone-title h1{font-size:var(--title)}
  .phone-nav .raised,.host-pill,.refresh-control{height:40px}
  .host-pill,.refresh-control .refresh-trigger{font-size:var(--meta);padding-inline:14px}
- #app{padding:8px 20px 48px;max-width:1380px}
+ #app{--side:20px;padding:8px var(--side) 48px;max-width:1380px}
  #app .phone-hero{padding:16px 0}
  .phone-hero button{display:grid;grid-template-columns:minmax(138px,auto) minmax(110px,1fr);gap:0 16px;align-items:center;padding:0 20px;white-space:nowrap}
  .phone-hero .m-label,.phone-hero strong,.phone-hero .m-sub{grid-column:1}
@@ -249,7 +249,7 @@ footer .text-btn,footer .foot-action{padding-inline:0;min-height:44px}
 }
 @media(min-width:1000px){
  :root{--gap:16px}
- #app{padding-inline:24px}
+ #app{--side:24px;padding-inline:var(--side)}
  .phone-nav{padding-inline:24px}
  #app .phone-hero{padding:14px 0}
  .phone-hero button{padding:0 24px;grid-template-columns:minmax(156px,auto) minmax(0,1fr);gap:0 32px}
