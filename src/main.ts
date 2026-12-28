@@ -104,12 +104,16 @@ function receive(streamId: string, message: ToProcess) {
     case "query": {
       if (!Number.isFinite(message.since)) return;
       pages.set(streamId, message);
-      if (scanner.status.running || message.refresh) {
+      // 省略 refresh 是打开页面时先取快照。显式 false 是切换范围，仍等当前扫描结束。
+      if (message.refresh || (message.refresh === false && scanner.status.running)) {
         pending.add(streamId);
         if (scanner.status.running) return broadcast([streamId], scanner.status);
         return void scan();
       }
+      pending.delete(streamId);
       broadcast([streamId], scanner.status);
+      // 首次扫描可能只存了一部分，等页面请求刷新后再发。
+      if (message.refresh === undefined && !scanner.status.at) return broadcast([streamId], { type: "done", id: message.id });
       return void sendRows(streamId, message);
     }
     case "cancel": return scanner.cancel();

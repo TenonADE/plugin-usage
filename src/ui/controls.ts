@@ -38,17 +38,17 @@ export function header(d: Dashboard, sources: Sources, canGoBack: boolean, scann
 }
 
 export function progress(sources: Sources, automatic: boolean) {
-  return sources.list.map(({ host, scan, rows, failed }) => {
+  return sources.list.map(({ host, scan, rows, failed, opening }) => {
     const label = computer(host);
     const issue = (reason: string) => `<div class="warning">${icon("WarningCircle")}${label}<span>${reason}</span></div>`;
     if (failed) return issue(t("failed") + (rows ? tr("，显示上次结果", ". Showing previous results.") : ""));
     if (scan?.running) {
-      if (automatic && rows) return "";
+      if ((automatic && rows) || (opening && scan.at)) return "";
       return `<div class="scanline">${label}<span>${t("scanning")}</span>
         <progress ${scan.total ? `value="${scan.done}" max="${scan.total}"` : ""}></progress>
         ${button("cancel", host.channel!, t("cancel"), "text-btn")}</div>`;
     }
-    if (scan?.stopped) return issue(t(scan.at ? "kept" : "stopped"));
+    if (scan?.stopped || (rows?.length && !scan?.at)) return issue(t(scan?.at ? "kept" : "stopped"));
     if (scan?.failed) return issue(count(scan.failed) + tr(" 个文件没能读取", " unreadable files"));
     if (!rows && !sources.switching) return `<div class="warning">${label}<span>${t(host.status)}</span></div>`;
     return "";

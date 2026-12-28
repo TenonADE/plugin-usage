@@ -137,8 +137,10 @@ export class Store {
   }
 
   /** 保留原始请求和去重标识。跨电脑的会话归类、请求去重和计价由页面统一处理。 */
-  rows(since: number): Iterable<RequestRow> {
-    return this.db.prepare(`
+  *rows(since: number): IterableIterator<RequestRow> {
+    // 分批发送时扫描可能提交。独立读连接让整次迭代都看到开始时的版本。
+    using reader = new DatabaseSync(this.db.location()!, { readOnly: true });
+    yield* reader.prepare(`
       SELECT r.key, NOT r.tenon AS native, r.harness, r.session, r.root, r.at, r.model,
         r.input, r.cacheRead, r.cacheWrite, r.cacheWriteLong, r.output, r.calls, r.cost,
         r.tenon OR own.session IS NOT NULL OR main.session IS NOT NULL AS tenon,

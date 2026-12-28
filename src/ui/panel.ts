@@ -24,6 +24,7 @@ let sort: Sort = { key: "tokens", asc: false };
 const back: { view: View; top: number }[] = [];
 let detail = false, detailTop = 0;
 let hosts: PanelHost[] = [];
+let waitingForHosts = true;
 const excluded = new Set<string>();
 let prices: Dashboard["prices"];
 let report = summarize(view, [], () => undefined, Date.now());
@@ -38,7 +39,7 @@ const layers = new Layers(mobile, () => queueMicrotask(() => {
 }));
 const dashboard = (): Dashboard => ({ report, view, mobile, details: detail, prices, hosts });
 const busy = () => sources.list.some(s => s.pending);
-const scan = () => !automatic && sources.list.some(s => s.scan?.running);
+const scan = () => !automatic && sources.list.some(s => s.scan?.running && !(s.opening && s.scan.at));
 const included = () => hosts.filter(host => !excluded.has(host.id));
 
 const overview = () => visible && document.visibilityState === "visible" && !detail;
@@ -95,9 +96,10 @@ function body(d: Dashboard) {
   if (detail) return details(d, sort);
   if (!totals.requests) {
     const action = filtered(view) ? button("clear", "all", t("clear"), "primary") : button("range", "all", tr("查看全部时间", "View all time"), "primary");
-    const why = !included().length ? tr("没有可汇总的电脑", "No computers selected") : busy() ? t("ready") + "…" : t("empty");
+    const loading = waitingForHosts || sources.list.some(s => (!s.rows && s.pending) || s.host.status === "opening");
+    const why = loading ? t("ready") + "…" : !included().length ? tr("没有可汇总的电脑", "No computers selected") : t("empty");
     return `<section class="card empty">${icon("ChartBar")}<h2>${why}</h2>
-      ${!busy() && (filtered(view) || view.range !== "all") ? `<p>${action}</p>` : ""}</section>`;
+      ${!loading && (filtered(view) || view.range !== "all") ? `<p>${action}</p>` : ""}</section>`;
   }
   if (view.metric === "cost" && unpriced(totals)) {
     return metrics(d) + `<section class="card empty">${icon("Coins")}<h2>${t("noPrice")}</h2>
@@ -123,7 +125,9 @@ function render(keep: boolean, calculate = true) {
   const d = dashboard();
   renderStatus();
   content.className = detail ? "view-details" : "view-stats";
-  content.innerHTML = (detail ? "" : summary(d)) + controls(d) + body(d) + footer(d);
+  content.innerHTML = !detail && !sources.list.some(s => s.rows)
+    ? body(d)
+    : (detail ? "" : summary(d)) + controls(d) + body(d) + footer(d);
   scroll.scrollTop = y;
   const heatmap = content.querySelector(".hm-wrap");
   if (heatmap) heatmap.scrollLeft = x ?? heatmap.scrollWidth;
@@ -140,7 +144,7 @@ function render(keep: boolean, calculate = true) {
 function changed(dataChanged: boolean) {
   if (!busy()) automatic = false;
   const newDay = report.history[364]!.at !== midnight(Date.now());
-  if (dataChanged || newDay) {
+  if (dataChanged || newDay || !sources.list.some(s => s.rows)) {
     // 浮层内的时段和日期保持不动，关闭后再显示新记录。
     if (layers.name) deferred = true;
     else return render(true);
@@ -323,10 +327,11 @@ async function start() {
     }
   });
   panel.onHosts!(next => {
-    const same = next.length === hosts.length && next.every((h, i) => {
+    const same = !waitingForHosts && next.length === hosts.length && next.every((h, i) => {
       const previous = hosts[i]!;
       return h.id === previous.id && h.channel === previous.channel && h.status === previous.status && h.name === previous.name;
     });
+    waitingForHosts = false;
     hosts = next;
     // 主题改变也会收到新的主机图标，此时不重建图表和交互。
     if (same) {

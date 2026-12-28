@@ -349,9 +349,11 @@ async function checkPage(cachedAt: number | undefined, expectedAt: number, cost:
   assert.equal(prices.at, expectedAt);
   const sources = new Sources(async message => { send(message); }, () => {});
   sources.sync([{ id: "A", channel: 1, name: "A", status: "ready", icon: "" }], 0);
-  const batch = await until((message): message is Extract<ToPage, { type: "batch" }> => message.type === "batch");
-  await sources.receive(batch, 1);
-  await sources.receive(await until((m): m is Extract<ToPage, { type: "done" }> => m.type === "done"), 1);
+  const done = () => until((m): m is Extract<ToPage, { type: "done" }> => m.type === "done");
+  await sources.receive(await done(), 1);
+  assert.equal(sources.snapshots().size, 0);
+  await sources.receive(await until((m): m is Extract<ToPage, { type: "batch" }> => m.type === "batch"), 1);
+  await sources.receive(await done(), 1);
   const report = summarize({ range: "7d", origin: "all" }, merge(sources.snapshots(), 0), pricer(prices.prices), Date.now());
   assert.deepEqual([report.totals.requests, report.totals.unpriced, report.totals.cost], [1, 0, cost]);
   assert.deepEqual(logs, []);
@@ -395,7 +397,7 @@ test("切换勾选、重连和切换范围都丢弃迟到批次，断线清空�
   const a = { id: "A", name: "A", icon: "", channel: 1, status: "ready" as const };
   const b = { ...a, id: "B", channel: 2 };
   const data = [...batches([row()])][0]!;
-  sources.sync([a, b], 0);
+  sources.sync([a, b], 0, false);
   await sources.receive({ type: "batch", id: 1, data }, 1);
   await sources.receive({ type: "done", id: 1 }, 1);
   assert.equal(sources.snapshots().get("A")!.length, 1);
@@ -417,7 +419,7 @@ test("明细页重连只读取快照，其他电脑的已完成结果仍保留",
   const sources = new Sources(async m => { sent.push(m); }, () => {});
   const a = { id: "A", channel: 1, name: "A", status: "ready" as const, icon: "" };
   const b = { ...a, id: "B", channel: 2 };
-  sources.sync([a, b], 10);
+  sources.sync([a, b], 10, false);
   await sources.receive({ type: "done", id: 1 }, 1);
   await sources.receive({ type: "done", id: 2 }, 2);
   sources.sync([a, { ...b, channel: 3 }], 10, false);
@@ -439,7 +441,7 @@ test("跨机同一模型，按每次请求的上下文分档并保留 Agent 自�
 test("切换范围时保留旧数据，断线立即移除，首台完成后不混入其他电脑的旧范围", async () => {
   const sources = new Sources(async () => {}, () => {});
   const hosts = ["A", "B", "C"].map((id, i) => ({ id, name: id, icon: "", channel: i + 1, status: "ready" as const }));
-  sources.sync(hosts, 0);
+  sources.sync(hosts, 0, false);
   const data = [...batches([row()])][0]!;
   for (const { channel } of hosts) {
     await sources.receive({ type: "batch", id: channel, data }, channel);
@@ -519,6 +521,48 @@ test("只有已提交的变化推进版本，补写输出沿用原时间，会�
   store.close();
 });
 
+test("分批发送期间提交新记录，读完的仍是同一个版本，下一次能补齐", async () => {
+  const { store, put } = setup();
+  put(".claude/projects/p/c.jsonl", lines(claude("a", 1, 1), claude("b", 2, 2)));
+  await scan(store);
+  const version = store.revision;
+  const reading = store.rows(0);
+  assert.equal(reading.next().value.output, 1);
+  put(".claude/projects/p/c.jsonl", lines(claude("a", 1, 1), claude("b", 2, 20), claude("c", 3, 3)));
+  await scan(store);
+  assert.deepEqual([...reading].map(r => r.output), [2]);
+  assert.deepEqual([...store.rows(store.changesSince(version))].map(r => r.output), [20, 3]);
+  store.close();
+});
+
+test("打开时逐台展示快照，首次扫描残留的旧版记录不计入，重连不沿用版本", async () => {
+  const sent: ToProcess[] = [];
+  const sources = new Sources(async m => { sent.push(m); }, () => {});
+  const a = { id: "A", channel: 1, name: "A", status: "ready" as const, icon: "" };
+  const b = { ...a, id: "B", channel: 2 };
+  const scan = { type: "scan" as const, running: true, done: 0, total: 1, failed: 0 };
+  const data = JSON.stringify([row()]);
+  sources.sync([a, b], 0);
+  assert.deepEqual(sent[0], { type: "query", id: 1, since: 0 });
+  await sources.receive({ ...scan, at: 123 }, 1);
+  await sources.receive({ type: "batch", id: 1, plain: true, data }, 1);
+  await sources.receive({ type: "done", id: 1, revision: 0 }, 1);
+  assert.equal(sources.snapshots().get("A")?.length, 1);
+  assert.deepEqual(sent[2], { type: "query", id: 3, since: 0, refresh: true, revision: 0 });
+  await sources.receive({ ...scan, running: false }, 2);
+  await sources.receive({ type: "batch", id: 2, plain: true, data }, 2);
+  await sources.receive({ type: "done", id: 2 }, 2);
+  assert.equal(sources.snapshots().has("B"), false);
+  assert.deepEqual(sent[3], { type: "query", id: 4, since: 0, refresh: true });
+  await sources.receive({ type: "batch", id: 4, plain: true, data }, 2);
+  await sources.receive({ type: "done", id: 4 }, 2);
+  assert.equal(sources.snapshots().size, 2);
+  sources.sync([{ ...a, channel: 3 }, b], 0);
+  assert.deepEqual(sent[4], { type: "query", id: 5, since: 0 });
+  await sources.receive({ type: "done", id: 3, revision: 1 }, 1);
+  assert.deepEqual([...sources.snapshots().keys()], ["B"]);
+});
+
 test("自动刷新不重叠、没有变化不清空、有变化只替换尾部，兼容旧版全量", async () => {
   const sent: ToProcess[] = [], events: boolean[] = [];
   const sources = new Sources(async m => { sent.push(m); }, (changed: boolean) => { events.push(changed); });
@@ -528,6 +572,7 @@ test("自动刷新不重叠、没有变化不清空、有变化只替换尾部�
     sources.receive({ type: "batch", id, data: [...batches(items)][0]! }, 1);
   refresh();
   assert.equal(sent.length, 1);
+  await sources.receive({ type: "scan", running: false, at: 1, done: 0, total: 0, failed: 0 }, 1);
   await batch(1, [row({ at: 1 }), row({ at: 2 })]);
   await sources.receive({ type: "done", id: 1, revision: 10 }, 1);
   refresh();

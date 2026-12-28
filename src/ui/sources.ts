@@ -6,6 +6,7 @@ type Scan = Extract<ToPage, { type: "scan" }>;
 interface Source {
   host: PanelHost;
   scan?: Scan;
+  opening?: "cache" | "refresh";
   rows?: RequestRow[];
   pending?: RequestRow[];
   id?: number;
@@ -34,8 +35,8 @@ export class Sources {
         current.host = host;
         return current;
       }
-      const source = { host };
-      this.query(source, since, refresh);
+      const source: Source = { host, opening: refresh ? "cache" : undefined };
+      this.query(source, since, false);
       return source;
     });
     if (!this.list.some(s => s.pending)) this.switching = false;
@@ -51,7 +52,7 @@ export class Sources {
     if (revision === undefined) delete source.revision;
     Object.assign(source, { id, pending: [], failed: false });
     if (!refresh && source.rows) this.switching = true;
-    void this.send({ type: "query", id, since, refresh, ...(revision !== undefined && { revision }) }, channel)
+    void this.send({ type: "query", id, since, ...(source.opening !== "cache" && { refresh }), ...(revision !== undefined && { revision }) }, channel)
       .catch(() => this.receive({ type: "error", id }, channel));
   }
 
@@ -79,6 +80,13 @@ export class Sources {
         if (pending !== source.pending) return;
       }
     }
+    const refresh = source.opening === "cache" && message.type === "done";
+    source.opening = refresh ? "refresh" : undefined;
+    // 旧进程可能发来首次扫描中断时存下的部分记录，不能据此做增量刷新。
+    if (refresh && !source.scan?.at) {
+      delete source.pending;
+      return this.query(source, source.since!, true);
+    }
     // 切换范围期间仍保留各电脑的旧记录，取消勾选可以单独移除。
     // 第一台完整返回时一起撤下旧范围，后续只并入同一范围的结果。
     if (this.switching && message.type === "done") {
@@ -101,6 +109,7 @@ export class Sources {
       ? source.rows.filter(row => row.at < from).concat(pending)
       : pending;
     source.revision = message.revision;
+    if (refresh) this.query(source, source.since!, true);
     this.changed(true);
   }
 
