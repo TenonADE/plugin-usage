@@ -288,6 +288,8 @@ test("仅总览自动刷新，不刷新时可手动刷新，返回仍保留设�
     await expect(frame.locator("#progress")).toContainText("扫描未完成，显示上次结果");
     await trigger.click();
     await frame.locator(".pop-interval .option").first().click();
+    // 提示条消失会让页面上移，等它收起再悬停。
+    await expect(frame.locator("#progress")).not.toContainText("扫描未完成");
     await frame.locator(".week-hit").first().hover();
     append(1);
     await expect.poll(count, { timeout: 7500 }).toBe(before + 1);
