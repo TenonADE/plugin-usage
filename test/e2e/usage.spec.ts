@@ -61,6 +61,29 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
     await expect(frame.locator(".column")).toHaveCount(7);
     await expect(frame.locator(".cells button")).toHaveCount(365);
     await expect(frame.locator(".hour-bar")).toHaveCount(24);
+    // 活跃日历的格子是正方形，只标周二、周四、周六，文字对齐所在行的中线。
+    const calendar = () => frame.locator(".activity").evaluate(el => {
+      const middle = (rect: DOMRect) => rect.top + rect.height / 2;
+      const rows = el.querySelectorAll(".cells>div:nth-child(2)>*");
+      const labels = [...el.querySelectorAll(".weekdays span")].flatMap((span, row) => {
+        if (!span.textContent) return [];
+        const text = document.createRange();
+        text.selectNodeContents(span);
+        return [{ name: span.textContent, offset: Math.abs(middle(text.getBoundingClientRect()) - middle(rows[row]!.getBoundingClientRect())) }];
+      });
+      const skew = Math.max(...[...el.querySelectorAll(".cells button, .scale i")].map(cell => {
+        const { width, height } = cell.getBoundingClientRect();
+        return Math.abs(width - height);
+      }));
+      return { skew, names: labels.map(label => label.name), offset: Math.max(...labels.map(label => label.offset)) };
+    });
+    const checkCalendar = async () => {
+      const { skew, names, offset } = await calendar();
+      expect(skew).toBeLessThanOrEqual(0.5);
+      expect(names).toEqual(["周二", "周四", "周六"]);
+      expect(offset).toBeLessThanOrEqual(1);
+    };
+    await checkCalendar();
     await expect(frame.getByRole("row", { name: /Pi/ })).toContainText("没有价格");
     await expect(frame.locator(".metrics")).not.toContainText(/[万亿]/);
     await expect(frame.getByText(/Agent 额度|导出/)).toHaveCount(0);
@@ -190,6 +213,9 @@ test("总览、缓存、切换指标与日期、项目和来源筛选、完整�
       await page.setViewportSize({ width, height: 800 });
       expect(await overflow(page)).toBe(0);
       await expect(frame.locator(".metrics")).toBeVisible();
+      const { skew, names } = await calendar();
+      expect(skew).toBeLessThanOrEqual(0.5);
+      expect(names).toEqual(["Tue", "Thu", "Sat"]);
     }
     await button("Computer").click();
     await button("View full breakdown").click();

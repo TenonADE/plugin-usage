@@ -85,9 +85,10 @@ body{user-select:none;-webkit-tap-highlight-color:transparent}
 .dashboard .activity,.dashboard .hours{padding:16px;gap:8px;min-height:184px}
 .activity .card-top,.hours .card-top{gap:6px}
 .activity .meta,.hours .meta{font-size:var(--micro)}
-.hm-wrap{overflow-x:auto;overflow-y:hidden;min-height:116px;scrollbar-width:none;gap:8px}
+.hm-wrap{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;gap:8px}
 .weekdays{position:sticky;left:0;background:var(--card);z-index:1;padding-right:4px}
-.days{min-width:625px}.scale{gap:2px}
+/* 格子边长约 12px，点击区域不小于改成正方形之前。 */
+.days{min-width:752px}
 .activity-foot,.hours .activity-foot{font-size:var(--meta);gap:4px;justify-content:space-between}
 .histogram{gap:3px}
 footer{padding-inline:4px;display:block}footer>div{gap:5px;justify-content:space-between}footer span{font-size:var(--micro)}
@@ -229,9 +230,9 @@ footer .text-btn,footer .foot-action{padding-inline:0;min-height:44px}
  .all-details{grid-column:1/-1;width:auto;justify-self:center;margin:0 auto;min-height:44px}
  #app .dashboard .activity,#app .dashboard .hours{padding:16px 20px;gap:12px}
  .activity .meta,.hours .meta{font-size:var(--meta)}
- .hm-wrap{min-height:114px;overflow:visible}
+ .hm-wrap{overflow:visible}
  .weekdays{padding:0;position:static;background:none}
- .days{min-width:0}.cells,.cells>div{gap:3px}
+ .days{min-width:0}
  .activity-foot{justify-content:flex-start;gap:24px}
  footer{padding:0 6px;display:flex}footer span{font-size:var(--meta)}
  #menu.pop{max-width:490px;padding:18px 20px 32px}
@@ -275,9 +276,7 @@ footer .text-btn,footer .foot-action{padding-inline:0;min-height:44px}
  .trend .mobile-date{display:none}
  .plot{margin:32px 12px 52px 46px}
  .legends{gap:10px}
- .hm-wrap{min-height:98px}
  .dashboard .activity,.dashboard .hours{min-height:218px}
- .weekdays span{height:12px}
  .report-heading,.report-list,.mobile-total,.m-groups{max-width:940px;margin-inline:auto}
 }
 @media(min-width:680px) and (max-width:800px){

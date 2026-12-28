@@ -115,7 +115,7 @@ export function activity({ history, hours, first, last }: Report) {
     return `<span class="hour-bar ${max && i === most ? "busy" : ""}" ${info}><i style="height:${h}%;--intensity:${Math.max(20, h)}%"></i>
       ${i % 4 ? "" : `<em>${tr(i + "时", pad(i))}</em>`}</span>`;
   }).join("");
-  const days = [0, 1, 2, 3, 4, 5, 6].map(i => `<span>${i % 2 ? "" : weekday(midnight(history[0]!.at, i - offset))}</span>`).join("");
+  const days = [0, 1, 2, 3, 4, 5, 6].map(i => `<span>${i % 2 ? weekday(midnight(history[0]!.at, i - offset)) : ""}</span>`).join("");
   const scale = [0, 1, 2, 3, 4].map(i => `<i class="h${i}"></i>`).join("");
   const detail = [[tr("活跃", "Active"), active], [tr("连续", "Streak"), streak], [tr("最长连续", "Longest"), best]]
     .map(([label, v]) => `<span>${label} <b>${v} ${t("day")}</b></span>`).join("");
