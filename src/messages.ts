@@ -1,4 +1,5 @@
 // 网页和插件进程之间的消息。
+import type { DayBlock, Digests } from "./store.ts";
 import type { Prices } from "./prices.ts";
 export const RANGES = ["today", "7d", "30d", "90d", "1y", "all", "custom"] as const;
 export type Range = (typeof RANGES)[number];
@@ -60,14 +61,15 @@ export interface Report {
 }
 
 export type ToProcess =
-  | { type: "query"; id: number; since: number; refresh?: boolean; revision?: number }
+  | { type: "query"; id: number; since: number; refresh?: boolean; revision?: number; days?: Digests }
   | { type: "prices" }
   | { type: "cancel" }
   | { type: "updatePrices" };
 
 export type ToPage =
-  | { type: "batch"; id: number; data: string; plain?: boolean }
-  | { type: "done"; id: number; revision?: number; replaceFrom?: number }
+  | { type: "batch"; id: number; data: string; more?: string[]; plain?: boolean }
+  | { type: "blocks"; id: number; blocks: DayBlock[] }
+  | { type: "done"; id: number; revision?: number; replaceFrom?: number; days?: Digests; replaceDays?: number[] }
   | { type: "error"; id: number }
   /** at 是上次完整扫描结束的时间。stopped 表示最近一次没有扫完。failed 是没能读取的文件数。 */
   | { type: "scan"; running: boolean; done: number; total: number; failed: number; at?: number; stopped?: true }

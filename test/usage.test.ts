@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { after, test } from "node:test";
-import { zstdCompressSync } from "node:zlib";
+import { gunzipSync, zstdCompressSync } from "node:zlib";
 import type { UsageRecord } from "@tenonade/protocol";
 import { decodePluginManifest } from "@tenonade/protocol/plugin-manifest";
 import { decodePluginRpc } from "@tenonade/protocol/plugin-rpc";
@@ -356,6 +356,15 @@ async function checkPage(cachedAt: number | undefined, expectedAt: number, cost:
   await sources.receive(await done(), 1);
   const report = summarize({ range: "7d", origin: "all" }, merge(sources.snapshots(), 0), pricer(prices.prices), Date.now());
   assert.deepEqual([report.totals.requests, report.totals.unpriced, report.totals.cost], [1, 0, cost]);
+  // 刚才没有 days 的查询走旧版全量；手机带日期摘要后只发变化。
+  send({ type: "query", id: 3, since: 0, days: {} });
+  const response = await until((m): m is Extract<ToPage, { type: "blocks" }> => m.type === "blocks");
+  assert.equal(response.blocks.length, 1);
+  const { days } = await done();
+  assert.ok(days?.[response.blocks[0]!.day]);
+  send({ type: "query", id: 4, since: 0, days });
+  const same = await until((m): m is Extract<ToPage, { type: "blocks" | "batch" | "done" }> => m.type !== "scan" && "id" in m && m.id === 4);
+  assert.deepEqual(same, { type: "done", id: 4, days });
   assert.deepEqual(logs, []);
   send({ type: "updatePrices" });
   await until((message): message is Extract<ToPage, { type: "prices" }> => message.type === "prices" && !!message.failed);
@@ -590,6 +599,94 @@ test("自动刷新不重叠、没有变化不清空、有变化只替换尾部�
   await sources.receive({ type: "done", id: 5 }, 1);
   assert.deepEqual(sources.snapshots().get("A"), []);
   assert.deepEqual(events, [true, false, true, false, true]);
+});
+
+test("跨日补写、归属变更、进程重启及范围边界变化后逐日替换和全量一致", async () => {
+  const setupResult = setup();
+  let store = setupResult.store;
+  const day = 86_400_000;
+  const start = stamp(0);
+  const request = (key: string, offset: number, output = 1) => ({
+    key, at: start + offset, harness: "claude", session: key, root: key === "child" ? "parent" : undefined,
+    input: 1, cacheRead: 0, cacheWrite: 0, cacheWriteLong: 0, calls: 1, output,
+  });
+  store.saveFile("deleted", "1", [request("a", 0), request("b", 1), request("child", day), request("c", 2 * day)]);
+  let known: Record<string, string> = {};
+  const saved = new Map<number, unknown[]>();
+  function compare(changed: number, since = 0) {
+    const days: Record<string, string> = {};
+    const blocks = [...store.changes(since, known, days)];
+    assert.equal(new Set(blocks.map(b => b.day)).size, changed);
+    for (const date of saved.keys()) if (days[date] !== known[date]) saved.delete(date);
+    for (const { day, data } of blocks) {
+      const rows = JSON.parse(gunzipSync(Buffer.from(data, "base64")).toString());
+      saved.set(day, (saved.get(day) ?? []).concat(rows));
+    }
+    known = days;
+    const result = [...saved].sort(([a], [b]) => a - b).flatMap(([, rows]) => rows);
+    assert.deepEqual(result, JSON.parse(JSON.stringify([...store.rows(since)])));
+  }
+  compare(3);
+  compare(0);
+  store.close();
+  store = new Store(join(setupResult.home, "usage.db"));
+  compare(0);
+  store.saveFile("late", "2", [request("a", 3 * day, 100)]);
+  store.saveFile("new", "3", [request("d", 5 * day)]);
+  compare(2);
+  await scan(store, [record("claude", "parent", 6 * 86400)]);
+  compare(2);
+  await scan(store, [record("claude", "parent", 6 * 86400, { projectPath: "/moved" })]);
+  assert.equal([...store.rows(0)].find(r => r.session === "child")?.project, "/moved");
+  compare(2);
+  compare(1, start + 1);
+  compare(0, start + day);
+  compare(1);
+  assert.throws(() => store.transaction(() => {
+    store.saveFile("rollback", "4", [request("a", 0, 500)]);
+    throw new Error("rollback");
+  }));
+  compare(0);
+  store.close();
+});
+
+test("逐日发送时提交新记录不会污染本次读事务或下次的摘要", () => {
+  const { store } = setup();
+  const a = record("claude", "s", 0), b = record("claude", "s", 86400);
+  store.saveTenon([a, b]);
+  const before = [...store.rows(0)];
+  const days = {};
+  const reading = store.changes(0, {}, days);
+  const first = reading.next().value!;
+  store.saveTenon([record("claude", "s", 86401)]);
+  const sent = [first, ...reading].flatMap(({ data }) => JSON.parse(gunzipSync(Buffer.from(data, "base64")).toString()));
+  assert.deepEqual(sent, JSON.parse(JSON.stringify(before)));
+  assert.equal([...store.changes(0, days, {})].length, 1);
+  store.close();
+});
+
+test("手机按天替换只在完成时生效，离线读缓存后不触发扫描", async () => {
+  const sent: ToProcess[] = [];
+  const sources = new Sources(async m => { sent.push(m); }, () => {});
+  const host = { id: "A", channel: 1, name: "A", status: "ready" as const, icon: "" };
+  const day = 86_400_000;
+  const scan = { type: "scan" as const, at: 100, running: false, done: 0, total: 0, failed: 0 };
+  sources.sync([host], 0);
+  await sources.receive(scan, 1);
+  const pack = (at: number) => [...batches([row({ at })])][0]!;
+  await sources.receive({ type: "batch", id: 1, data: pack(1), more: [pack(day), pack(2 * day)] }, 1);
+  await sources.receive({ type: "done", id: 1 }, 1);
+  await sources.receive({ type: "batch", id: 2, plain: true, data: JSON.stringify([row({ at: 2 })]) }, 1);
+  assert.equal(sources.snapshots().get("A")?.length, 3);
+  await sources.receive({ type: "done", id: 2, replaceDays: [0, 2] }, 1);
+  assert.deepEqual(sources.snapshots().get("A")?.map(r => r.at), [2, day]);
+  sources.sync([{...host, channel: 2, status: "offline"}], 0);
+  await sources.receive(scan, 2);
+  await sources.receive({ type: "batch", id: 3, plain: true, data: JSON.stringify([row()]) }, 2);
+  await sources.receive({ type: "done", id: 3 }, 2);
+  assert.equal(sources.snapshots().get("A")?.length, 1);
+  sources.query(sources.list[0]!, 0, true);
+  assert.equal(sent.length, 3);
 });
 
 test("中英文 Token 缩写都使用 K、M、B，进位时不显示 1,000K", () => {

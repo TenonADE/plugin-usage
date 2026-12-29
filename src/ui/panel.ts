@@ -46,7 +46,7 @@ const overview = () => visible && document.visibilityState === "visible" && !det
 
 function schedule() {
   const active = overview() && intersecting &&
-    view.interval && !busy() && sources.list.some(s => s.host.channel !== undefined);
+    view.interval && !busy() && sources.list.some(s => s.host.channel !== undefined && s.host.status !== "offline");
   if (!active) {
     clearTimeout(timer);
     timer = undefined;

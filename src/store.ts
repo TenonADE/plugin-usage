@@ -1,11 +1,15 @@
 // 扫描结果存在插件数据目录的 usage.db。只有时间、模型、目录、token 数和 ID，不含对话内容。
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { UsageRecord } from "@tenonade/protocol";
+import { batches } from "./batches.ts";
 import type { Usage } from "./readers.ts";
 
-/** 解析方法变了就加一，旧结果全部重新扫描。 */
+/** 原始日志可能已被清理，不能为刷新摘要而升级版本、重建历史。 */
 const VERSION = 2;
 
+// Runtime ID 由设备、Agent 和账号三段组成。
+const harnessOf = (id: string) => decodeURIComponent(id.split(":")[1] ?? "");
 const tenonKey = ({ runId, request: { at, inputTokens, cacheReadTokens = 0, outputTokens = 0 } }: UsageRecord) =>
   `tenon:${runId}:${at}:${inputTokens}:${cacheReadTokens}:${outputTokens}`;
 
@@ -19,10 +23,16 @@ export interface RequestRow extends Omit<Usage, "root" | "cost" | "model" | "pro
   tenon: number;
 }
 
+const DAY = 86_400_000;
+export type Digests = Record<string, string>;
+export interface DayBlock { day: number; data: string }
+
 export class Store {
   private readonly db: DatabaseSync;
 
-  // 同一插件进程中的快照版本。断线重开时客户端从头取，旧客户端也始终取全量。
+  // 旧页面和桌面沿用当前连接内的版本。
+  private readonly digests = new Map<number, string>();
+  private readonly dirtyDays = new Set<number>();
   revision = 0;
   private dirtyFrom = Infinity;
   private lastChange = 0;
@@ -75,11 +85,14 @@ export class Store {
   transaction<T>(run: () => T) {
     if (this.db.isTransaction) return run();
     this.dirtyFrom = Infinity;
+    this.dirtyDays.clear();
     this.db.exec("BEGIN");
     try {
       const result = run();
       this.db.exec("COMMIT");
       if (this.dirtyFrom !== Infinity) {
+        if (this.dirtyFrom === 0) this.digests.clear();
+        else for (const day of this.dirtyDays) this.digests.delete(day);
         this.revision++;
         this.lastChange = this.dirtyFrom;
       }
@@ -98,7 +111,10 @@ export class Store {
       ON CONFLICT(key) DO UPDATE SET output = max(output, excluded.output) WHERE excluded.output > output RETURNING at`)
       .get(key, Number(tenon), harness, session, root ?? null, at, model ?? null, project ?? null, input, cacheRead, cacheWrite,
         cacheWriteLong, output, calls, cost ?? null);
-    if (updated) this.dirtyFrom = Math.min(this.dirtyFrom, Number(updated.at));
+    if (updated) {
+      this.dirtyFrom = Math.min(this.dirtyFrom, Number(updated.at));
+      this.dirtyDays.add(Math.floor(Number(updated.at) / DAY));
+    }
   }
 
   saveFile(path: string, stamp: string, requests: Usage[]) {
@@ -110,8 +126,14 @@ export class Store {
 
   /** 这一页里有没有还没存过的。 */
   hasNew(records: UsageRecord[]) {
-    const find = this.db.prepare("SELECT 1 FROM requests WHERE key = ?");
-    return records.some(record => record.nativeSessionId && !find.get(tenonKey(record)));
+    // 同一请求的项目或原生会话归属也可能变化。
+    const find = this.db.prepare(`SELECT t.project FROM requests r
+      JOIN tenon t ON t.harness = ? AND t.session = ? WHERE r.key = ?`);
+    return records.some(record => {
+      if (!record.nativeSessionId) return false;
+      const saved = find.get(harnessOf(record.runtimeId), record.nativeSessionId, tenonKey(record));
+      return !saved || (record.projectPath != null && record.projectPath !== saved.project);
+    });
   }
 
   saveTenon(records: UsageRecord[]) {
@@ -123,8 +145,7 @@ export class Store {
         const { runtimeId, nativeSessionId, projectPath, request } = record;
         // 旧 daemon 不给原生会话 ID，无法与本机记录核对，宁可不计。
         if (!nativeSessionId) continue;
-        // Runtime ID 由设备、Agent 和账号三段组成。
-        const harness = decodeURIComponent(runtimeId.split(":")[1] ?? "");
+        const harness = harnessOf(runtimeId);
         const { at, model, inputTokens, cacheReadTokens = 0, cacheWriteTokens = 0, outputTokens = 0, calls = 1 } = request;
         // 新归类的会话及子 Agent 可能已有更早的原生记录。
         if (known.run(harness, nativeSessionId, projectPath ?? null).changes) this.dirtyFrom = 0;
@@ -140,7 +161,38 @@ export class Store {
   *rows(since: number): IterableIterator<RequestRow> {
     // 分批发送时扫描可能提交。独立读连接让整次迭代都看到开始时的版本。
     using reader = new DatabaseSync(this.db.location()!, { readOnly: true });
-    yield* reader.prepare(`
+    yield* this.select(reader, since, Number.MAX_SAFE_INTEGER);
+  }
+
+  /** 分块只用 UTC 日，页面仍按查看设备的时区统计。摘要覆盖归类和项目在内的全部返回字段。
+   * 读事务跨批次保持同一快照。发送期间有新提交时，不能把旧摘要写回新版本。
+   */
+  *changes(since: number, known: Digests, days: Digests): Generator<DayBlock> {
+    using reader = new DatabaseSync(this.db.location()!, { readOnly: true });
+    reader.exec("BEGIN");
+    const revision = this.revision;
+    const dates = reader.prepare(`SELECT DISTINCT CAST(at / ${DAY} AS INTEGER) AS day FROM requests WHERE at >= ? ORDER BY day`);
+    for (const item of dates.iterate(since)) {
+      const day = Number(item.day);
+      const start = Math.max(since, day * DAY);
+      const whole = start === day * DAY && revision === this.revision;
+      let digest = whole ? this.digests.get(day) : undefined;
+      let rows: RequestRow[] | undefined;
+      if (!digest) {
+        rows = [...this.select(reader, start, (day + 1) * DAY)];
+        const hash = createHash("sha256");
+        for (const row of rows) hash.update(JSON.stringify(row));
+        digest = hash.digest("base64url");
+        if (whole) this.digests.set(day, digest);
+      }
+      days[day] = digest;
+      if (known[day] === digest) continue;
+      for (const data of batches(rows ?? this.select(reader, start, (day + 1) * DAY))) yield { day, data };
+    }
+  }
+
+  private select(reader: DatabaseSync, since: number, until: number) {
+    return reader.prepare(`
       SELECT r.key, NOT r.tenon AS native, r.harness, r.session, r.root, r.at, r.model,
         r.input, r.cacheRead, r.cacheWrite, r.cacheWriteLong, r.output, r.calls, r.cost,
         r.tenon OR own.session IS NOT NULL OR main.session IS NOT NULL AS tenon,
@@ -148,7 +200,7 @@ export class Store {
       FROM requests r
       LEFT JOIN tenon own ON own.harness = r.harness AND own.session = r.session
       LEFT JOIN tenon main ON main.harness = r.harness AND main.session = r.root
-      WHERE r.at >= ?
-    `).iterate(since) as Iterable<unknown> as Iterable<RequestRow>;
+      WHERE r.at >= ? AND r.at < ? ORDER BY r.at, r.key
+    `).iterate(since, until) as Iterable<unknown> as Iterable<RequestRow>;
   }
 }

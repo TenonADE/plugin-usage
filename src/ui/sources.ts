@@ -44,7 +44,7 @@ export class Sources {
 
   query(source: Source, since: number, refresh: boolean) {
     const { channel } = source.host;
-    if (channel === undefined) return;
+    if (channel === undefined || (refresh && source.host.status === "offline")) return;
     if (refresh && source.pending) return;
     const id = ++this.next;
     const revision = refresh && source.rows && source.since === since ? source.revision : undefined;
@@ -68,19 +68,25 @@ export class Sources {
       const pending = source.pending;
       try {
         // iOS 15 的 WebView 没有 DecompressionStream，由 Flutter 在本机解压。
+        const chunks = [message.data, ...(message.more ?? [])];
         if (message.plain) {
-          pending.push(...JSON.parse(message.data) as RequestRow[]);
+          for (const chunk of chunks) pending.push(...JSON.parse(chunk) as RequestRow[]);
         } else {
-          const bytes = Uint8Array.from(atob(message.data), char => char.charCodeAt(0));
-          const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-          pending.push(...await new Response(stream).json() as RequestRow[]);
+          const groups = await Promise.all(chunks.map(async data => {
+            const raw = atob(data);
+            const bytes = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+            const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+            return await new Response(stream).json() as RequestRow[];
+          }));
+          for (const rows of groups) pending.push(...rows);
         }
         return;
       } catch {
         if (pending !== source.pending) return;
       }
     }
-    const refresh = source.opening === "cache" && message.type === "done";
+    const refresh = source.host.status !== "offline" && source.opening === "cache" && message.type === "done";
     source.opening = refresh ? "refresh" : undefined;
     // 旧进程可能发来首次扫描中断时存下的部分记录，不能据此做增量刷新。
     if (refresh && !source.scan?.at) {
@@ -104,6 +110,13 @@ export class Sources {
       return this.changed(false);
     }
     if (message.revision !== undefined && message.revision === source.revision) return this.changed(false);
+    if (message.replaceDays && source.rows) {
+      const days = new Set(message.replaceDays);
+      if (!days.size) return this.changed(false);
+      source.rows = source.rows.filter(row => !days.has(Math.floor(row.at / 86_400_000))).concat(pending)
+        .sort((a, b) => a.at - b.at);
+      return this.changed(true);
+    }
     const from = message.replaceFrom;
     source.rows = from !== undefined && source.rows
       ? source.rows.filter(row => row.at < from).concat(pending)
