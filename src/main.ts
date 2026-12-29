@@ -6,7 +6,7 @@ import snapshot from "./prices.json" with { type: "json" };
 import { download, type Prices } from "./prices.ts";
 import { batches } from "./batches.ts";
 import { Scanner } from "./scanner.ts";
-import { Store } from "./store.ts";
+import { Store, type Digests, type DayBlock } from "./store.ts";
 
 const write = (message: PluginRpcMessage) => process.stdout.write(`${JSON.stringify(message)}\n`);
 // 只写错误信息，不含对话内容。
@@ -51,6 +51,25 @@ const priceStatus = (failed = false): ToPage => ({ type: "prices", updating, ...
 async function sendRows(streamId: string, query: Query) {
   const { id, since } = query;
   try {
+    if (query.days) {
+      const days: Digests = {};
+      // 一次传多个日期，避免每天一次往返。单个块的大小已由 batches 限制。
+      let blocks: DayBlock[] = [];
+      let size = 0;
+      for (const block of store.changes(since, query.days, days)) {
+        if (blocks.length && size + block.data.length > 768 * 1024) {
+          await push(streamId, { type: "blocks", id, blocks });
+          if (pages.get(streamId) !== query) return;
+          blocks = [];
+          size = 0;
+        }
+        blocks.push(block);
+        size += block.data.length + 64;
+      }
+      if (blocks.length) await push(streamId, { type: "blocks", id, blocks });
+      if (pages.get(streamId) === query) await push(streamId, { type: "done", id, days });
+      return;
+    }
     const revision = store.revision;
     const changed = store.changesSince(query.revision);
     if (changed === Infinity) return void await push(streamId, { type: "done", id, revision });

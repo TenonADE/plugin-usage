@@ -21,7 +21,7 @@ export function header(d: Dashboard, sources: Sources, canGoBack: boolean, scann
   const clock = `<span class="stamp">${stamp}</span>`;
   const interval = refreshName(view.interval);
   const refresh = action(scanning ? "cancel" : "refresh", "", scanning ? "X" : "ArrowsClockwise",
-    scanning ? t("cancel") : t("refresh"), "manual", sources.list.some(s => s.host.channel !== undefined) ? "" : "disabled");
+    scanning ? t("cancel") : t("refresh"), "manual", sources.list.some(s => s.host.channel !== undefined && s.host.status !== "offline") ? "" : "disabled");
   const control = `<div class="refresh-control">${refresh}${button("menu", "interval", `<span>${interval}</span>` + tiny("CaretDown"),
     "refresh-trigger", aria(t("interval") + " " + interval) + ' aria-haspopup="dialog"')}</div>`;
   const info = action("menu", "info", "Info", t("notes"), mobile ? "raised" : "");
@@ -41,6 +41,10 @@ export function progress(sources: Sources, automatic: boolean) {
   return sources.list.map(({ host, scan, rows, failed, opening }) => {
     const label = computer(host);
     const issue = (reason: string) => `<div class="warning">${icon("WarningCircle")}${label}<span>${reason}</span></div>`;
+    if (host.status === "offline" && rows && scan?.at) {
+      const updated = date(scan.at, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      return issue(tr("离线，数据更新于 " + updated, "Offline. Last updated " + updated));
+    }
     if (failed) return issue(t("failed") + (rows ? tr("，显示上次结果", ". Showing previous results.") : ""));
     if (scan?.running) {
       if ((automatic && rows) || (opening && scan.at)) return "";
