@@ -425,6 +425,25 @@ test("切换勾选、重连和切换范围都丢弃迟到批次，断线清空�
   assert.equal(sources.snapshots().size, 0);
 });
 
+test("用量页短断保留同一台的已提交结果，重连重查日期而不复用旧版本", async () => {
+  const sent: ToProcess[] = [];
+  const sources = new Sources(async m => { sent.push(m); }, () => {});
+  const host = { id: "A", channel: 1, name: "A", status: "ready" as const, icon: "" };
+  sources.sync([host], 0, false);
+  await sources.receive({ type: "batch", id: 1, data: [...batches([row()])][0]! }, 1);
+  await sources.receive({ type: "done", id: 1, revision: 9 }, 1);
+  const original = sources.snapshots().get("A");
+  assert.equal(original?.length, 1);
+  sources.sync([{ ...host, status: "offline" }], 0);
+  sources.sync([{ ...host, status: "opening" }], 0);
+  assert.equal(sources.snapshots().get("A"), original);
+  assert.equal(sent.length, 1);
+  sources.sync([host], 0);
+  assert.deepEqual(sent[1], { type: "query", id: 2, since: 0, refresh: true });
+  await sources.receive({ type: "done", id: 2, replaceDays: [] }, 1);
+  assert.equal(sources.snapshots().get("A"), original);
+});
+
 test("明细页重连只读取快照，其他电脑的已完成结果仍保留", async () => {
   const sent: ToProcess[] = [];
   const sources = new Sources(async m => { sent.push(m); }, () => {});
