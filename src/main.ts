@@ -52,6 +52,9 @@ async function sendRows(streamId: string, query: Query) {
   const { id, since } = query;
   try {
     if (query.days) {
+      // 只有同一数据通道、同一查询范围才会带 revision。跨连接只比较日期摘要。
+      const revision = store.revision;
+      if (query.revision === revision) return void await push(streamId, { type: "done", id, revision });
       const days: Digests = {};
       // 一次传多个日期，避免每天一次往返。单个块的大小已由 batches 限制。
       let blocks: DayBlock[] = [];
@@ -67,7 +70,7 @@ async function sendRows(streamId: string, query: Query) {
         size += block.data.length + 64;
       }
       if (blocks.length) await push(streamId, { type: "blocks", id, blocks });
-      if (pages.get(streamId) === query) await push(streamId, { type: "done", id, days });
+      if (pages.get(streamId) === query) await push(streamId, { type: "done", id, days, revision });
       return;
     }
     const revision = store.revision;

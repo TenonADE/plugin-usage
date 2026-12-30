@@ -32,7 +32,14 @@ export class Sources {
     this.list = hosts.map(host => {
       const current = this.list.find(s => s.host.channel !== undefined && s.host.channel === host.channel);
       if (current) {
+        const connected = host.status === "ready" && current.host.status !== "ready";
         current.host = host;
+        // 桌面保留已显示的日块。换线后重查摘要，旧连接的版本号不再有效。
+        if (connected && refresh && !current.pending) {
+          delete current.revision;
+          current.opening = undefined;
+          this.query(current, since, true);
+        }
         return current;
       }
       const source: Source = { host, opening: refresh ? "cache" : undefined };
@@ -86,7 +93,7 @@ export class Sources {
         if (pending !== source.pending) return;
       }
     }
-    const refresh = source.host.status !== "offline" && source.opening === "cache" && message.type === "done";
+    const refresh = source.host.status === "ready" && source.opening === "cache" && message.type === "done";
     source.opening = refresh ? "refresh" : undefined;
     // 旧进程可能发来首次扫描中断时存下的部分记录，不能据此做增量刷新。
     if (refresh && !source.scan?.at) {
