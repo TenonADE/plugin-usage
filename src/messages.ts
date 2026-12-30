@@ -72,5 +72,5 @@ export type ToPage =
   | { type: "done"; id: number; revision?: number; replaceFrom?: number; days?: Digests; replaceDays?: number[] }
   | { type: "error"; id: number }
   /** at 是上次完整扫描结束的时间。stopped 表示最近一次没有扫完。failed 是没能读取的文件数。 */
-  | { type: "scan"; running: boolean; done: number; total: number; failed: number; at?: number; stopped?: true }
+  | { type: "scan"; running: boolean; done: number; total: number; failed: number; at?: number; stopped?: true; since?: number }
   | { type: "prices"; updating: boolean; at: number; prices: Prices; failed?: true };

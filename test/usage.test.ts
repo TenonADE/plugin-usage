@@ -360,11 +360,13 @@ async function checkPage(cachedAt: number | undefined, expectedAt: number, cost:
   send({ type: "query", id: 3, since: 0, days: {} });
   const response = await until((m): m is Extract<ToPage, { type: "blocks" }> => m.type === "blocks");
   assert.equal(response.blocks.length, 1);
-  const { days } = await done();
+  const { days, revision } = await done();
   assert.ok(days?.[response.blocks[0]!.day]);
   send({ type: "query", id: 4, since: 0, days });
   const same = await until((m): m is Extract<ToPage, { type: "blocks" | "batch" | "done" }> => m.type !== "scan" && "id" in m && m.id === 4);
-  assert.deepEqual(same, { type: "done", id: 4, days });
+  assert.deepEqual(same, { type: "done", id: 4, days, revision });
+  send({ type: "query", id: 5, since: 0, days, revision });
+  assert.deepEqual(await done(), { type: "done", id: 5, revision });
   assert.deepEqual(logs, []);
   send({ type: "updatePrices" });
   await until((message): message is Extract<ToPage, { type: "prices" }> => message.type === "prices" && !!message.failed);

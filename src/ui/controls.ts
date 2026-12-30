@@ -38,12 +38,14 @@ export function header(d: Dashboard, sources: Sources, canGoBack: boolean, scann
 }
 
 export function progress(sources: Sources, automatic: boolean) {
-  return sources.list.map(({ host, scan, rows, failed, opening }) => {
+  return sources.list.map(({ host, scan, rows, failed, opening, since }) => {
     const label = computer(host);
     const issue = (reason: string) => `<div class="warning">${icon("WarningCircle")}${label}<span>${reason}</span></div>`;
     if (host.status === "offline" && rows && scan?.at) {
       const updated = date(scan.at, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-      return issue(tr("离线，数据更新于 " + updated, "Offline. Last updated " + updated));
+      const limited = scan.since !== undefined && scan.since > (since ?? 0);
+      return issue(tr("离线，数据更新于 " + updated, "Offline. Last updated " + updated) +
+        (limited ? tr("，更早的记录尚未缓存", ". Earlier records are not cached.") : ""));
     }
     if (failed) return issue(t("failed") + (rows ? tr("，显示上次结果", ". Showing previous results.") : ""));
     if (scan?.running) {
