@@ -21,6 +21,7 @@ import { merge, type Row } from "../src/merge.ts";
 import { Sources } from "../src/ui/sources.ts";
 import { compact } from "../src/ui/text.ts";
 import { sortRows } from "../src/ui/breakdown.ts";
+import { summary } from "../src/ui/summary.ts";
 import { batches } from "../src/batches.ts";
 
 process.env.TZ = "Asia/Kolkata";
@@ -725,5 +726,33 @@ test("费用及命中率排序：缺失值始终排在最后，真正的 0 仍�
       const sorted = sortRows(report.groups.project.rows, { key, asc }, r => r.key);
       assert.deepEqual(sorted.map(r => r.key), asc ? ["free", "paid", "unknown"] : ["paid", "free", "unknown"]);
     }
+  }
+});
+
+test("顶部缓存命中率概览固定统计近 7 天，不随自选或长日期范围改变", () => {
+  const now = new Date(2027, 0, 1, 15).getTime();
+  const atDay = (offset: number) => midnight(now, offset) + 3_600_000;
+  const items = [
+    // 近 7 天：命中 80 / (80 + 20) = 80%
+    row({ at: atDay(-1), input: 20, cacheRead: 80, cacheWrite: 0 }),
+    // 前 7 天（-14..-8）：命中 60 / (60 + 40) = 60%，环比上升 20 个百分点
+    row({ at: atDay(-10), input: 40, cacheRead: 60, cacheWrite: 0 }),
+    // 更早（-20 天）：极低命中率，选中 30 天或自选跨年范围时不应拉低顶部缓存概览
+    row({ at: atDay(-20), input: 900, cacheRead: 100, cacheWrite: 0 }),
+  ];
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = { tenonPanel: { environment: { locale: "zh" } } };
+  try {
+    const query: Query = { range: "custom", start: atDay(-20), end: atDay(0), origin: "all" };
+    const report = summarize(query, items, () => undefined, now);
+    const html = summary({ report, view: { ...query, filters: {}, metric: "tokens", dimension: "harness", interval: 5 }, mobile: false, details: false, hosts: [] });
+    assert.ok(html.includes("80%"));
+    assert.ok(html.includes("20 个百分点"));
+    assert.ok(html.includes("命中 80"));
+    assert.ok(!html.includes("2026/"));
+    assert.ok(!html.includes("scope-note"));
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = prevWindow;
   }
 });
