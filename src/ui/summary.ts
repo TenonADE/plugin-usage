@@ -100,13 +100,12 @@ function sparkBars(month: Day[], mobile: boolean) {
 }
 
 export function summary({ report, mobile }: Dashboard) {
-  const { totals, history, previous, query, first, last } = report;
-  const month = history.slice(-30), week = history.slice(-7);
+  const { history } = report;
+  const month = history.slice(-30), week = history.slice(-7), cache = sum(week);
   const today = compact(tokensOf(month[29]!)), monthly = compact(tokensOf(sum(month)));
   const bars = sparkBars(month, mobile);
   if (mobile) {
     const labels = week.map(d => `<span data-abbr="${abbr(d)}">${weekday(d.at)}</span>`).join("");
-    const cache = sum(week);
     const left = `<div class="m-label">${icon("ChartLineUp")}${tr("今日 Token", "Tokens today")}</div><strong>${today}</strong>
       <span class="m-sub">${t("month")} · ${monthly}</span>${bars}`;
     const right = `<div class="m-label">${icon("Database")}${t("rate")}${tiny("CaretRight")}</div><strong>${esc(percent(hitRate(cache)))}</strong>
@@ -114,19 +113,18 @@ export function summary({ report, mobile }: Dashboard) {
       <div class="m-week">${cachePlot(week)}<div class="tablet-labels">${labels}</div></div>`;
     return `<section class="card phone-hero">${button("range", "30d", left, "today-total") + button("cache", 6, right, "phone-cache")}</section>`;
   }
-  const hit = hitRate(totals), before = hitRate(previous);
-  const scope = query.range === "custom" ? rangeLabel(first, last) : t(query.range);
+  const hit = hitRate(cache), before = hitRate(sum(history.slice(-14, -7)));
   const compare = hit !== undefined && before !== undefined ?
     `<small class="cache-compare">${icon(hit >= before ? "TrendUp" : "TrendDown")} ${round(Math.abs(hit - before) * 100)}${tr(" 个百分点", " pp")}</small>` : "";
-  const info = tip(t("rate") + " · " + scope, cacheFields.map(k => [t(k), compact(totals[k])]), t("formula"));
+  const info = tip(t("rate") + " · " + t("week"), cacheFields.map(k => [t(k), compact(cache[k])]), t("formula"));
   return `<section class="card summary" aria-label="${t("usage")}">
     <div class="stats-head"><div class="head-text"><h2 class="selector-title">${icon("ChartLineUp")}${t("usage")}</h2>
       <div class="hero-value">${today}<small>${tr("今日 Token", "Tokens today")}</small></div>
       <div class="note">${t("month")} · ${monthly} Token</div></div>${bars}</div>
     <div class="cache-head"><div class="head-text" role="button" tabindex="0" data-act="cache" data-value="6" ${info}>
-      <h2 class="selector-title">${icon("Database")}${t("rate")}<span class="scope-note">${query.range === "7d" ? "" : scope}</span></h2>
+      <h2 class="selector-title">${icon("Database")}${t("rate")}</h2>
       <div class="hero-value">${esc(percent(hit))}${compare}</div>
-      <div class="note">${tr("命中 ", "Read ")}${compact(totals.cacheRead)}<span> · ${tr("写入 ", "Write ")}${compact(totals.cacheWrite)}</span></div>
+      <div class="note">${tr("命中 ", "Read ")}${compact(cache.cacheRead)}<span> · ${tr("写入 ", "Write ")}${compact(cache.cacheWrite)}</span></div>
     </div>${cacheTrend(week)}</div></section>`;
 }
 
